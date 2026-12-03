@@ -50,11 +50,6 @@ kotlin {
         }
     }
 
-    // iOS (iPhone + Apple-silicon simulator). Only commonMain is shared with it
-    // for now; the JVM-only code stays in jvmSharedMain until it is ported.
-    iosArm64()
-    iosSimulatorArm64()
-
     applyDefaultHierarchyTemplate()
 
     compilerOptions {

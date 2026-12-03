@@ -50,9 +50,3 @@ AGENTS.md
 
 # Claude Code session files (launch configs, worktrees)
 .claude/
-
-# iOS — the Xcode project is generated from iosApp/project.yml
-iosApp/*.xcodeproj/
-iosApp/iosApp/Info.plist
-*.ipa
-xcuserdata/

@@ -19,11 +19,6 @@ kotlin {
         }
     }
 
-    // iOS (iPhone + Apple-silicon simulator). Only commonMain is shared with it
-    // for now; the JVM-only code stays in jvmSharedMain until it is ported.
-    iosArm64()
-    iosSimulatorArm64()
-
     // Android and desktop are both JVM, but the default hierarchy gives them no source set in
     // common.
     applyDefaultHierarchyTemplate()
