@@ -98,7 +98,9 @@ enum Parser {
             isVideo: rowType == "video" || rowType == "vidéo" || isWide,
             artistId: artistId,
             albumId: albumRun?.browseId,
-            setVideoId: renderer.o("playlistItemData")?.s("playlistSetVideoId")
+            setVideoId: renderer.o("playlistItemData")?.s("playlistSetVideoId"),
+            explicit: JSONWalk.collect(renderer, "musicInlineBadgeRenderer")
+                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil
         )
     }
 
@@ -122,12 +124,18 @@ enum Parser {
             ?? (browseId?.hasPrefix("MPED") == true ? String(browseId!.dropFirst(4)) : nil)
         let resolvedBrowseId = browseId?.hasPrefix("MPED") == true ? nil : browseId
         guard videoId != nil || resolvedBrowseId != nil else { return nil }
+        let thumbs = thumbnails(of: renderer)
+        // A playable card with widescreen art is a music-video upload.
+        let wide = thumbs.first.map { ($0.int("width") ?? 0) != ($0.int("height") ?? 0) } ?? false
+        let isVideo = resolvedBrowseId == nil && videoId != nil
+            && (wide || (renderer.s("aspectRatio") ?? "").contains("16_9"))
         return ShelfItem(
             title: title,
             subtitle: renderer.o("subtitle")?.runsText ?? "",
-            thumbnailURL: bestThumbnail(thumbnails(of: renderer)),
+            thumbnailURL: bestThumbnail(thumbs),
             videoId: videoId,
-            browseId: resolvedBrowseId
+            browseId: resolvedBrowseId,
+            isVideo: isVideo
         )
     }
 
@@ -161,7 +169,7 @@ enum Parser {
             guard let row = item.o("musicResponsiveListItemRenderer") else { return nil }
             if let track = Parser.song(from: row) {
                 return ShelfItem(title: track.title, subtitle: track.artist, thumbnailURL: track.thumbnailURL,
-                                 videoId: track.videoId, browseId: nil)
+                                 videoId: track.videoId, browseId: nil, isVideo: track.isVideo)
             }
             return browseItem(row)
         }
@@ -175,7 +183,7 @@ enum Parser {
             guard let row = $0.o("musicResponsiveListItemRenderer") else { return nil }
             if let track = Parser.song(from: row) {
                 return ShelfItem(title: track.title, subtitle: track.artist, thumbnailURL: track.thumbnailURL,
-                                 videoId: track.videoId, browseId: nil)
+                                 videoId: track.videoId, browseId: nil, isVideo: track.isVideo)
             }
             return browseItem(row)
         }

@@ -29,26 +29,29 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Wordmark(height: 30)
-                    .padding(.horizontal, Theme.gutter)
-                    .padding(.top, 4)
-                    .padding(.bottom, 18)
+                HomeTitle()
                 if !account.isSignedIn {
                     SignInBanner { showSettings = true }
-                        .padding(.bottom, 22)
+                        .padding(.bottom, 8)
                 }
                 if !shelves.isEmpty {
                     TopPicksShelf(picks: topPicks)
                 }
-                ForEach(Array(shelves.enumerated()), id: \.element.id) { index, shelf in
-                    if index == 1 { FindYourMoodShelf() }
-                    ShelfSection(shelf: shelf)
+                if shelves.isEmpty && error == nil {
+                    FeedSkeleton()
+                } else if shelves.isEmpty, let error {
+                    MessageState(message: error, actionLabel: "Réessayer") { Task { await load() } }
+                } else {
+                    ForEach(Array(shelves.enumerated()), id: \.element.id) { index, shelf in
+                        if index == 1 { FindYourMoodShelf() }
+                        ShelfSection(shelf: shelf, index: index)
+                    }
                 }
             }
             .padding(.bottom, 8)
         }
+        .background(Theme.background)
         .scrollContentBackground(.hidden)
-        .overlay { LoadingOverlay(isLoading: isLoading, error: error, isEmpty: shelves.isEmpty) { Task { await load() } } }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -98,34 +101,17 @@ struct AccountBadge: View {
     }
 }
 
-/// The invitation to sign in at the head of a guest's home (SignInBanner).
-struct SignInBanner: View {
-    let action: () -> Void
-
+/// The BitChord mark at the head of Home (HomeTitle): the logo alone, set
+/// at 90% of the 34pt display size.
+struct HomeTitle: View {
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                BitChordMark().fill(.white)
-                    .frame(width: 30 * BitChordMark.aspect, height: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Connecte-toi à YouTube Music").font(.system(size: 16, weight: .semibold))
-                    Text("Ton accueil, tes playlists et tes mixes.").font(.system(size: 14)).opacity(0.85)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.7)
-            }
-            .foregroundStyle(.white)
-            .padding(16)
-            .background(
-                ZStack {
-                    LinearGradient(colors: [Color(argb: 0xFFF7334F), Color(argb: 0xFFFA6094), Color(argb: 0xFFEE213D)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    FlowingLines(color: .white, period: 6).opacity(0.5)
-                }
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, Theme.gutter)
+        let height: CGFloat = 34 * 0.9
+        BitChordMark()
+            .fill(Theme.onBackground)
+            .frame(width: height * BitChordMark.aspect, height: height)
+            .padding(.bottom, 14)
+            .padding(.horizontal, Theme.gutter)
+            .padding(.vertical, 8)
+            .accessibilityLabel("BitChord")
     }
 }

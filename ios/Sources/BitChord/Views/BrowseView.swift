@@ -278,9 +278,10 @@ struct BrowseView: View {
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(page.songs.enumerated()), id: \.offset) { offset, song in
-                        SongRow(song: song, showArtwork: !isAlbum, number: offset + 1)
-                            .padding(.horizontal, Theme.gutter)
-                            .padding(.vertical, 6)
+                        SongRow(song: song, showArtwork: !isAlbum, number: offset + 1,
+                                playlistId: page.isEditable ? route.browseId : nil) {
+                            self.page?.songs.removeAll { $0.setVideoId == song.setVideoId }
+                        }
                             .contentShape(Rectangle())
                             .onTapGesture { player.play(page.songs, startAt: offset, source: page.title) }
                             .contextMenu {
@@ -289,8 +290,8 @@ struct BrowseView: View {
                                 }
                             }
                         Divider()
-                            .overlay(Color.primary.opacity(0.06))
-                            .padding(.leading, isAlbum ? 60 : 80)
+                            .overlay(Theme.outline)
+                            .padding(.leading, isAlbum ? Theme.numberedRowDividerInset : Theme.rowDividerInset)
                     }
                 }
                 .padding(.bottom, 26)

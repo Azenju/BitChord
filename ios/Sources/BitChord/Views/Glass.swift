@@ -90,57 +90,6 @@ struct ActionPill: View {
 }
 
 /// Section heading shared by Home, Explore and Library (SectionHeader in HomeScreen.kt).
-struct SectionHeader: View {
-    let title: String
-    var subtitle: String? = nil
-    var showAll: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 20, weight: .bold))
-                    .lineLimit(2)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 8)
-            if let showAll {
-                Button("Tout afficher", action: showAll)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Theme.accent)
-            }
-        }
-        .padding(.horizontal, Theme.gutter)
-        .padding(.vertical, 10)
-    }
-}
-
-/// The equaliser bars drawn over the playing track's artwork.
-struct PlayingBars: View {
-    var playing: Bool
-    var color: Color = .white
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<4, id: \.self) { bar in
-                    let phase = sin(t * (5 + Double(bar) * 1.7) + Double(bar))
-                    Capsule()
-                        .fill(color)
-                        .frame(width: 3, height: playing ? 5 + 9 * (phase + 1) / 2 : 4)
-                }
-            }
-            .frame(height: 14, alignment: .bottom)
-        }
-    }
-}
-
 // MARK: Wordmark
 
 /// BitChord's three-wave mark (ic_logo.xml, viewport 730 × 484).

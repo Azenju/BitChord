@@ -22,43 +22,6 @@ struct Artwork: View {
     }
 }
 
-struct SongRow: View {
-    let song: Song
-    var showArtwork = true
-    var number: Int? = nil
-    @EnvironmentObject private var player: PlayerModel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if showArtwork {
-                Artwork(url: song.thumbnailURL, cornerRadius: 6)
-                    .frame(width: 48, height: 48)
-            } else if let number {
-                Text("\(number)")
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(song.title)
-                    .font(.body)
-                    .lineLimit(1)
-                    .foregroundStyle(player.current?.videoId == song.videoId ? Theme.accent : .primary)
-                Text(song.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if song.isVideo {
-                Image(systemName: "play.rectangle").font(.caption).foregroundStyle(.secondary)
-            }
-            SongMenu(song: song)
-        }
-        .contentShape(Rectangle())
-    }
-}
-
 struct SongMenu: View {
     let song: Song
 
@@ -66,11 +29,7 @@ struct SongMenu: View {
         Menu {
             SongMenuItems(song: song)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 40)
-                .contentShape(Rectangle())
+            RowMoreGlyph()
         }
     }
 }
@@ -162,103 +121,6 @@ struct ShelfItemButton<Content: View>: View {
         } else {
             content()
         }
-    }
-}
-
-/// A square card (ShelfCard in HomeScreen.kt): 150pt, 12pt corners; artists round.
-struct ShelfCard: View {
-    let item: ShelfItem
-    var size: CGFloat = 150
-    @EnvironmentObject private var player: PlayerModel
-
-    var body: some View {
-        VStack(alignment: item.isArtist ? .center : .leading, spacing: 0) {
-            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? size / 2 : 12)
-                .frame(width: size, height: size)
-                .overlay {
-                    if let videoId = item.videoId, player.current?.videoId == videoId {
-                        PlayingBars(playing: player.isPlaying)
-                    }
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: item.isArtist ? size / 2 : 12, style: .continuous)
-                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-                )
-                .padding(.bottom, 10)
-            Text(item.title)
-                .font(.system(size: 15, weight: .semibold))
-                .lineLimit(1)
-            if !item.subtitle.isEmpty {
-                Text(item.subtitle)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(width: size, alignment: item.isArtist ? .center : .leading)
-    }
-}
-
-/// One row of a track list shelf (CompactTrackRow): 48pt art, title, credit, ⋯.
-struct ItemRow: View {
-    let item: ShelfItem
-    @EnvironmentObject private var player: PlayerModel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? 24 : 7)
-                .frame(width: 48, height: 48)
-                .overlay {
-                    if let videoId = item.videoId, player.current?.videoId == videoId {
-                        PlayingBars(playing: player.isPlaying)
-                    }
-                }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.system(size: 16, weight: .medium)).lineLimit(1)
-                Text(item.subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-    }
-}
-
-struct ShelfSection: View {
-    let shelf: HomeShelf
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: shelf.title, subtitle: shelf.strapline)
-            if shelf.isList {
-                // Four rows to a page, as Recents and Quick picks on Android.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(Array(stride(from: 0, to: shelf.items.count, by: 4)), id: \.self) { start in
-                            VStack(spacing: 0) {
-                                ForEach(shelf.items[start..<min(start + 4, shelf.items.count)]) { item in
-                                    ShelfItemButton(item: item) { ItemRow(item: item) }
-                                }
-                            }
-                            .frame(width: UIScreen.main.bounds.width - Theme.gutter * 2 - 24, alignment: .top)
-                        }
-                    }
-                    .padding(.horizontal, Theme.gutter)
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.viewAligned)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(shelf.items) { item in
-                            ShelfItemButton(item: item) { ShelfCard(item: item) }
-                        }
-                    }
-                    .padding(.horizontal, Theme.gutter)
-                }
-            }
-        }
-        .padding(.bottom, 26)
     }
 }
 

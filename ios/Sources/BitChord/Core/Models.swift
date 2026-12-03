@@ -14,8 +14,11 @@ struct Song: Identifiable, Hashable, Codable {
     var albumId: String? = nil
     /// The row's id inside a playlist, needed to remove it from that playlist.
     var setVideoId: String? = nil
+    /// Marked explicit by YouTube Music (optional so older saves still decode).
+    var explicit: Bool? = nil
 
     var id: String { videoId }
+    var isExplicit: Bool { explicit == true }
 
     /// "3:45" or "1:02:03" as seconds.
     var durationSeconds: Double? {
@@ -34,6 +37,8 @@ struct ShelfItem: Identifiable, Hashable {
     var thumbnailURL: URL?
     var videoId: String?
     var browseId: String?
+    /// A music-video upload: drawn 16:9.
+    var isVideo = false
 
     var isArtist: Bool { browseId?.hasPrefix("UC") == true }
 
@@ -49,6 +54,17 @@ struct HomeShelf: Identifiable {
     var items: [ShelfItem]
     /// Rows (Quick picks, charts) rather than square cards.
     var isList: Bool
+
+    enum Layout { case cards, list, video }
+
+    /// The web player's rule (shelfLayoutFor in Models.kt).
+    var layout: Layout {
+        guard let first = items.first else { return .cards }
+        if isList && first.videoId != nil { return .list }
+        if title.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Listen again") == .orderedSame { return .list }
+        if items.filter(\.isVideo).count * 2 > items.count { return .video }
+        return .cards
+    }
 }
 
 /// An album, playlist, artist or mood page.

@@ -438,6 +438,7 @@ private struct QueuePanel: View {
             List {
                 ForEach(player.upNext, id: \.offset) { entry in
                     SongRow(song: entry.element)
+                        .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .onTapGesture { player.jump(to: entry.offset) }
                         .swipeActions {

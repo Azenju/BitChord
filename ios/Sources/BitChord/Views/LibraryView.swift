@@ -142,6 +142,7 @@ struct SongListView: View {
             }
             ForEach(Array(songs.enumerated()), id: \.offset) { offset, song in
                 SongRow(song: song)
+                    .listRowInsets(EdgeInsets())
                     .contentShape(Rectangle())
                     .onTapGesture { player.play(songs, startAt: offset, source: title) }
             }

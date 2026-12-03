@@ -27,8 +27,6 @@ struct SearchView: View {
                     if filter == .songs {
                         ForEach(Array(songs.enumerated()), id: \.offset) { _, song in
                             SongRow(song: song)
-                                .padding(.horizontal, Theme.gutter)
-                                .padding(.vertical, 4)
                                 .contentShape(Rectangle())
                                 .onTapGesture { player.startRadio(from: song, source: "Recherche") }
                                 .contextMenu { SongMenuItems(song: song) }
