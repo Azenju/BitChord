@@ -10,6 +10,13 @@ struct BrowseView: View {
     @State private var isLoading = false
     @State private var error: String?
     @State private var palette = ArtPalette.fallback
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var confirmDelete = false
+    @State private var saved: Bool?
+    @State private var subscribed: Bool?
+    @ObservedObject private var account = AccountStore.shared
+    @Environment(\.dismiss) private var dismissPage
 
     private var isArtist: Bool { route.browseId.hasPrefix("UC") }
     private var isAlbum: Bool { route.browseId.hasPrefix("MPRE") }
@@ -43,11 +50,17 @@ struct BrowseView: View {
         .navigationTitle(isCollection ? (page?.title ?? route.title) : "")
         .navigationBarTitleDisplayMode(isCollection ? .large : .inline)
         .toolbar {
-            if let page, !isCollection, let url = shareURL {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: url, subject: Text(page.title)) { Image(systemName: "square.and.arrow.up") }
-                }
+            if let page, !isCollection {
+                ToolbarItem(placement: .topBarTrailing) { pageMenu(page) }
             }
+        }
+        .alert("Renommer la playlist", isPresented: $renaming) {
+            TextField("Nom", text: $newName)
+            Button("Renommer") { rename() }
+            Button("Annuler", role: .cancel) {}
+        }
+        .confirmationDialog("Supprimer cette playlist de ton compte ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Supprimer", role: .destructive) { deletePlaylist() }
         }
         .task(id: route) { if page == nil { await load() } }
         .miniPlayerInset()
@@ -69,6 +82,75 @@ struct BrowseView: View {
         if id.hasPrefix("UC") { return URL(string: "https://music.youtube.com/channel/\(id)") }
         if id.hasPrefix("VL") { return URL(string: "https://music.youtube.com/playlist?list=\(id.dropFirst(2))") }
         return URL(string: "https://music.youtube.com/browse/\(id)")
+    }
+
+    // MARK: Page menu (BrowseActionsMenu.kt)
+
+    private func pageMenu(_ page: BrowsePage) -> some View {
+        Menu {
+            if !page.songs.isEmpty {
+                Button { player.playNext(contentsOf: page.songs); Navigator.shared.show("Lira ensuite") } label: {
+                    Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button { page.songs.forEach { player.addToQueue($0) }; Navigator.shared.show("Ajouté à la file") } label: {
+                    Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+            }
+            if account.isSignedIn {
+                if isArtist {
+                    let isSubscribed = subscribed ?? page.subscribed ?? false
+                    Button {
+                        subscribed = !isSubscribed
+                        Navigator.shared.perform(isSubscribed ? "Abonnement annulé" : "Abonné à \(page.title)") {
+                            try await InnerTube.shared.setSubscribed(channelId: route.browseId, !isSubscribed)
+                        }
+                    } label: {
+                        isSubscribed
+                            ? Label("Se désabonner", systemImage: "person.badge.minus")
+                            : Label("S'abonner", systemImage: "person.badge.plus")
+                    }
+                } else if page.isEditable {
+                    Button { newName = page.title; renaming = true } label: { Label("Renommer", systemImage: "pencil") }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer la playlist", systemImage: "trash") }
+                } else if let playlistId = page.playlistId ?? (route.browseId.hasPrefix("VL") ? route.browseId : nil) {
+                    let isSaved = saved ?? false
+                    Button {
+                        saved = !isSaved
+                        Navigator.shared.perform(isSaved ? "Retiré de la bibliothèque" : "Ajouté à la bibliothèque") {
+                            try await InnerTube.shared.savePlaylist(playlistId, saved: !isSaved)
+                        }
+                    } label: {
+                        isSaved
+                            ? Label("Retirer de la bibliothèque", systemImage: "minus.circle")
+                            : Label("Ajouter à la bibliothèque", systemImage: "plus.circle")
+                    }
+                }
+                if !page.songs.isEmpty {
+                    Button {
+                        Navigator.shared.playlistTarget = .init(songs: page.songs, fromPlayer: false)
+                    } label: { Label("Ajouter à une playlist…", systemImage: "text.badge.plus") }
+                }
+            }
+            if let url = shareURL {
+                ShareLink(item: url, subject: Text(page.title)) { Label("Partager", systemImage: "square.and.arrow.up") }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+    }
+
+    private func rename() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        page?.title = name
+        let id = route.browseId
+        Navigator.shared.perform("Playlist renommée") { try await InnerTube.shared.renamePlaylist(id, title: name) }
+    }
+
+    private func deletePlaylist() {
+        let id = route.browseId
+        Navigator.shared.perform("Playlist supprimée") { try await InnerTube.shared.deletePlaylist(id) }
+        dismissPage()
     }
 
     // MARK: Headers
@@ -201,7 +283,11 @@ struct BrowseView: View {
                             .padding(.vertical, 6)
                             .contentShape(Rectangle())
                             .onTapGesture { player.play(page.songs, startAt: offset, source: page.title) }
-                            .contextMenu { SongMenuItems(song: song) }
+                            .contextMenu {
+                                SongMenuItems(song: song, playlistId: page.isEditable ? route.browseId : nil) {
+                                    self.page?.songs.removeAll { $0.setVideoId == song.setVideoId }
+                                }
+                            }
                         Divider()
                             .overlay(Color.primary.opacity(0.06))
                             .padding(.leading, isAlbum ? 60 : 80)

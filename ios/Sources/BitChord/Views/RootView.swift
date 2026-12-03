@@ -5,9 +5,27 @@ struct RootView: View {
 
     @EnvironmentObject private var player: PlayerModel
     @State private var tab: TabID = .home
+    @State private var paths: [TabID: NavigationPath] = [:]
+    @ObservedObject private var navigator = Navigator.shared
+
+    private func path(_ id: TabID) -> Binding<NavigationPath> {
+        Binding(get: { paths[id] ?? NavigationPath() }, set: { paths[id] = $0 })
+    }
 
     var body: some View {
         content
+            .overlay { NoticeOverlay() }
+            // "Go to artist / album" from any menu: push it on the tab in front.
+            .onChange(of: navigator.request) { _, route in
+                guard let route else { return }
+                player.showNowPlaying = false
+                paths[tab, default: NavigationPath()].append(route)
+                navigator.request = nil
+            }
+            .sheet(item: Binding(
+                get: { navigator.playlistTarget.flatMap { $0.fromPlayer ? nil : $0 } },
+                set: { navigator.playlistTarget = $0 }
+            )) { PlaylistPickerSheet(target: $0) }
             .sheet(isPresented: $player.showNowPlaying) {
                 NowPlayingView()
                     .presentationDragIndicator(.hidden)
@@ -43,38 +61,38 @@ struct RootView: View {
     private var modernTabs: some View {
         TabView(selection: $tab) {
             Tab("Accueil", systemImage: "house.fill", value: TabID.home) {
-                NavigationStack { HomeView() }
+                NavigationStack(path: path(.home)) { HomeView() }
             }
             Tab("Explorer", systemImage: "square.grid.2x2.fill", value: TabID.explore) {
-                NavigationStack { ExploreView() }
+                NavigationStack(path: path(.explore)) { ExploreView() }
             }
             Tab("Radio", systemImage: "dot.radiowaves.left.and.right", value: TabID.radio) {
-                NavigationStack { RadioView() }
+                NavigationStack(path: path(.radio)) { RadioView() }
             }
             Tab("Bibliothèque", systemImage: "square.stack.fill", value: TabID.library) {
-                NavigationStack { LibraryView() }
+                NavigationStack(path: path(.library)) { LibraryView() }
             }
             Tab(value: TabID.search, role: .search) {
-                NavigationStack { SearchView() }
+                NavigationStack(path: path(.search)) { SearchView() }
             }
         }
     }
 
     private var legacyTabs: some View {
         TabView(selection: $tab) {
-            NavigationStack { HomeView() }
+            NavigationStack(path: path(.home)) { HomeView() }
                 .tabItem { Label("Accueil", systemImage: "house.fill") }
                 .tag(TabID.home)
-            NavigationStack { ExploreView() }
+            NavigationStack(path: path(.explore)) { ExploreView() }
                 .tabItem { Label("Explorer", systemImage: "square.grid.2x2.fill") }
                 .tag(TabID.explore)
-            NavigationStack { RadioView() }
+            NavigationStack(path: path(.radio)) { RadioView() }
                 .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
                 .tag(TabID.radio)
-            NavigationStack { LibraryView() }
+            NavigationStack(path: path(.library)) { LibraryView() }
                 .tabItem { Label("Bibliothèque", systemImage: "square.stack.fill") }
                 .tag(TabID.library)
-            NavigationStack { SearchView() }
+            NavigationStack(path: path(.search)) { SearchView() }
                 .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
                 .tag(TabID.search)
         }

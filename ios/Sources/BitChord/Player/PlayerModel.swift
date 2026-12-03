@@ -43,6 +43,8 @@ final class PlayerModel: ObservableObject {
     private var interruptionObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
     private var radioTask: Task<Void, Never>?
+    /// The account's play report for the current track (Innertube.kt's stats pings).
+    private var report: (videoId: String, cpn: String, tracking: InnerTube.PlaybackTracking?)?
     private var lyricsTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     /// The current artwork, once loaded (the player takes its colours from it).
@@ -109,6 +111,11 @@ final class PlayerModel: ObservableObject {
         queue.insert(song, at: index + 1)
     }
 
+    func playNext(contentsOf songs: [Song]) {
+        guard !queue.isEmpty else { play(songs); return }
+        queue.insert(contentsOf: songs, at: min(index + 1, queue.count))
+    }
+
     func addToQueue(_ song: Song) {
         guard current != nil else { return startRadio(from: song) }
         queue.append(song)
@@ -118,6 +125,42 @@ final class PlayerModel: ObservableObject {
         guard queue.indices.contains(newIndex) else { return }
         index = newIndex
         loadCurrent()
+    }
+
+    /// Reorders "Up next": offsets are positions in `upNext`, as a List hands them.
+    func moveUpNext(from source: IndexSet, to destination: Int) {
+        let start = index + 1
+        guard start <= queue.count else { return }
+        var upcoming = Array(queue[start...])
+        let moving = source.sorted().compactMap { upcoming.indices.contains($0) ? upcoming[$0] : nil }
+        for offset in source.sorted(by: >) where upcoming.indices.contains(offset) { upcoming.remove(at: offset) }
+        let insertAt = min(max(destination - source.filter { $0 < destination }.count, 0), upcoming.count)
+        upcoming.insert(contentsOf: moving, at: insertAt)
+        queue.replaceSubrange(start..., with: upcoming)
+    }
+
+    // MARK: Play reporting
+
+    /// Tells YouTube Music the track started, so it lands in the account's history.
+    private func startReport(for song: Song) {
+        guard InnerTube.shared.session != nil else { report = nil; return }
+        let cpn = InnerTube.newCPN()
+        report = (song.videoId, cpn, nil)
+        Task { [weak self] in
+            let tracking = await InnerTube.shared.playbackTracking(videoId: song.videoId)
+            guard let self, self.report?.videoId == song.videoId, let tracking else { return }
+            self.report?.tracking = tracking
+            await InnerTube.shared.pingStats(tracking.playbackURL, cpn: cpn)
+        }
+    }
+
+    /// How long the track was listened to, sent when it is left.
+    private func finishReport() {
+        guard let report, let watchtime = report.tracking?.watchtimeURL else { self.report = nil; return }
+        let seconds = Int(position)
+        self.report = nil
+        guard seconds > 0 else { return }
+        Task { await InnerTube.shared.pingStats(watchtime, cpn: report.cpn, watchedSeconds: seconds, final: true) }
     }
 
     func removeFromQueue(at offset: Int) {
@@ -198,6 +241,8 @@ final class PlayerModel: ObservableObject {
 
     private func loadCurrent() {
         guard let song = current else { return }
+        finishReport()
+        startReport(for: song)
         loadTask?.cancel()
         player.pause()
         player.replaceCurrentItem(with: nil)

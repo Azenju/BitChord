@@ -78,21 +78,66 @@ struct SongMenu: View {
 /// The track menu (SongActionsMenu.kt), for every place a song can be held.
 struct SongMenuItems: View {
     let song: Song
+    /// Set on a row of the account's own playlist, to offer removing it.
+    var playlistId: String? = nil
+    var onRemoved: (() -> Void)? = nil
     @EnvironmentObject private var player: PlayerModel
     @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var account = AccountStore.shared
+    @Environment(\.inPlayer) private var inPlayer
 
     var body: some View {
-        Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") }
-        Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward") }
-        Button { player.startRadio(from: song) } label: { Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right") }
-        Divider()
-        Button { library.toggleLike(song) } label: {
-            library.isLiked(song)
-                ? Label("Retirer des favoris", systemImage: "star.slash")
-                : Label("Ajouter aux favoris", systemImage: "star")
+        Section {
+            Button { player.playNext(song); Navigator.shared.show("Lira ensuite") } label: {
+                Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button { player.addToQueue(song); Navigator.shared.show("Ajouté à la file") } label: {
+                Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+            Button { player.startRadio(from: song) } label: { Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right") }
         }
-        if let url = URL(string: "https://music.youtube.com/watch?v=\(song.videoId)") {
-            ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
+        Section {
+            Button { library.toggleLike(song) } label: {
+                library.isLiked(song)
+                    ? Label("Retirer des favoris", systemImage: "star.slash")
+                    : Label("Ajouter aux favoris", systemImage: "star")
+            }
+            if account.isSignedIn {
+                Button {
+                    Navigator.shared.playlistTarget = .init(songs: [song], fromPlayer: inPlayer)
+                } label: { Label("Ajouter à une playlist…", systemImage: "text.badge.plus") }
+                if let playlistId, song.setVideoId != nil {
+                    Button(role: .destructive) {
+                        Navigator.shared.perform("Retiré de la playlist") {
+                            try await InnerTube.shared.removeFromPlaylist(playlistId, song: song)
+                            await MainActor.run { onRemoved?() }
+                        }
+                    } label: { Label("Retirer de cette playlist", systemImage: "minus.circle") }
+                }
+            }
+        }
+        Section {
+            if let artistId = song.artistId {
+                Button {
+                    Navigator.shared.open(BrowseRoute(browseId: artistId, title: song.artist))
+                } label: { Label("Aller à l'artiste", systemImage: "music.mic") }
+            }
+            if let albumId = song.albumId {
+                Button {
+                    Navigator.shared.open(BrowseRoute(browseId: albumId, title: song.album ?? "Album"))
+                } label: { Label("Aller à l'album", systemImage: "square.stack") }
+            }
+            if let url = URL(string: "https://music.youtube.com/watch?v=\(song.videoId)") {
+                ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
+            }
+        }
+        if account.isSignedIn {
+            Button(role: .destructive) {
+                Navigator.shared.perform("Noté « Je n'aime pas »") {
+                    try await InnerTube.shared.rate(videoId: song.videoId, .dislike)
+                }
+                if player.current?.videoId == song.videoId { player.next() }
+            } label: { Label("Je n'aime pas", systemImage: "hand.thumbsdown") }
         }
     }
 }

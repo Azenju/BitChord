@@ -15,6 +15,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var panel: Panel = .artwork
     @State private var palette = ArtPalette.fallback
+    @ObservedObject private var navigator = Navigator.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -52,6 +53,12 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .environment(\.inPlayer, true)
+        .overlay { NoticeOverlay() }
+        .sheet(item: Binding(
+            get: { navigator.playlistTarget.flatMap { $0.fromPlayer ? $0 : nil } },
+            set: { navigator.playlistTarget = $0 }
+        )) { PlaylistPickerSheet(target: $0).environment(\.colorScheme, .dark) }
         .task(id: player.current?.videoId) {
             if let image = player.artworkImage { palette = ArtPalette.from(image) }
         }
@@ -464,7 +471,12 @@ private struct QueuePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("À suivre").font(.headline)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("À suivre").font(.headline)
+                    if let from = player.playingFrom {
+                        Text("Depuis \(from)").font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
+                }
                 Spacer()
                 Button { player.shuffleUpNext() } label: { Image(systemName: "shuffle") }
                 Button { player.cycleRepeat() } label: {
@@ -484,6 +496,8 @@ private struct QueuePanel: View {
                             }
                         }
                 }
+                // Hold and drag to reorder, as the Android queue does.
+                .onMove { player.moveUpNext(from: $0, to: $1) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)

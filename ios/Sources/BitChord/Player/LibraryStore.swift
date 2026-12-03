@@ -19,12 +19,23 @@ final class LibraryStore: ObservableObject {
     }
 
     func toggleLike(_ song: Song) {
-        if isLiked(song) {
-            liked.removeAll { $0.videoId == song.videoId }
-        } else {
+        let nowLiked = !isLiked(song)
+        if nowLiked {
             liked.insert(song, at: 0)
+        } else {
+            liked.removeAll { $0.videoId == song.videoId }
         }
         Self.save(liked, "library.liked")
+        // Signed in, the star is YouTube Music's like too (Android rates the track).
+        if InnerTube.shared.session != nil {
+            Task {
+                do {
+                    try await InnerTube.shared.rate(videoId: song.videoId, nowLiked ? .like : .indifferent)
+                } catch {
+                    Navigator.shared.show("YouTube Music : \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     func recordPlay(_ song: Song) {

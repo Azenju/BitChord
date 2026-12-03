@@ -8,6 +8,12 @@ struct Song: Identifiable, Hashable, Codable {
     var thumbnailURL: URL? = nil
     var durationText: String? = nil
     var isVideo: Bool = false
+    /// The first credited artist's channel, for "Go to artist".
+    var artistId: String? = nil
+    /// The album's browse id, for "Go to album".
+    var albumId: String? = nil
+    /// The row's id inside a playlist, needed to remove it from that playlist.
+    var setVideoId: String? = nil
 
     var id: String { videoId }
 
@@ -58,6 +64,12 @@ struct BrowsePage {
     var meta: String = ""
     /// The header's description, for an About section.
     var about: String? = nil
+    /// The playlist behind the page (VL… without the prefix, or an album's OLAK…).
+    var playlistId: String? = nil
+    /// The account owns this playlist: its rows can be removed, it can be renamed.
+    var isEditable = false
+    /// An artist page: whether the account is subscribed (nil when unknown).
+    var subscribed: Bool? = nil
 }
 
 struct MoodItem: Identifiable, Hashable {

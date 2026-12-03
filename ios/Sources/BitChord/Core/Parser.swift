@@ -65,7 +65,9 @@ enum Parser {
             guard let id = run.browseId else { return false }
             return id.hasPrefix("UC") || id.hasPrefix("FEmusic_library_privately_owned_artist")
         }.compactMap { $0.s("text") }
-        let album = allRuns.first { $0.browseId?.hasPrefix("MPRE") == true }?.s("text")
+        let albumRun = allRuns.first { $0.browseId?.hasPrefix("MPRE") == true }
+        let album = albumRun?.s("text")
+        let artistId = subtitleRuns.first { $0.browseId?.hasPrefix("UC") == true }?.browseId
 
         let fixedDuration = renderer.a("fixedColumns").lazy
             .compactMap { $0.o("musicResponsiveListItemFixedColumnRenderer")?.o("text")?.runsText }
@@ -93,7 +95,10 @@ enum Parser {
             album: album,
             thumbnailURL: bestThumbnail(thumbs) ?? fallbackThumbnail,
             durationText: duration,
-            isVideo: rowType == "video" || rowType == "vidéo" || isWide
+            isVideo: rowType == "video" || rowType == "vidéo" || isWide,
+            artistId: artistId,
+            albumId: albumRun?.browseId,
+            setVideoId: renderer.o("playlistItemData")?.s("playlistSetVideoId")
         )
     }
 
@@ -247,8 +252,20 @@ enum Parser {
                 entry.0 == "gridRenderer" ? gridShelf(entry.1) : carousel(entry.1)
             }
 
+        // The playlist id: a playlist page's own, or the album's audio playlist.
+        var playlistId: String?
+        if let watch = JSONWalk.collect(root, "watchPlaylistEndpoint").first?.s("playlistId") {
+            playlistId = watch
+        } else if let play = JSONWalk.collect(root, "watchEndpoint").first(where: { $0.s("playlistId") != nil })?.s("playlistId") {
+            playlistId = play
+        }
+        let subscribe = JSONWalk.collect(root, "subscribeButtonRenderer").first
+        let subscribed = subscribe.flatMap { $0["subscribed"] as? Bool }
+        let editable = !JSONWalk.collect(root, "musicEditablePlaylistDetailHeaderRenderer").isEmpty
+
         return BrowsePage(title: title, subtitle: subtitle, thumbnailURL: thumbnail, songs: pageSongs, shelves: shelves,
-                          credit: credit, meta: meta, about: about)
+                          credit: credit, meta: meta, about: about,
+                          playlistId: playlistId, isEditable: editable, subscribed: subscribed)
     }
 
     // MARK: Moods & genres
@@ -286,14 +303,17 @@ enum Parser {
                 let linked = byline.filter { $0.browseId?.hasPrefix("UC") == true }.compactMap { $0.s("text") }
                 let plain = byline.compactMap { $0.s("text") }.joined()
                     .components(separatedBy: " • ").first?.trimmingCharacters(in: .whitespaces)
-                let album = byline.first { $0.browseId?.hasPrefix("MPRE") == true }?.s("text")
+                let albumRun = byline.first { $0.browseId?.hasPrefix("MPRE") == true }
+                let album = albumRun?.s("text")
                 return Song(
                     videoId: videoId,
                     title: title,
                     artist: linked.isEmpty ? (plain ?? "Artiste inconnu") : linked.joined(separator: ", "),
                     album: album,
                     thumbnailURL: bestThumbnail(renderer.o("thumbnail")?.a("thumbnails") ?? []),
-                    durationText: renderer.o("lengthText")?.runsText
+                    durationText: renderer.o("lengthText")?.runsText,
+                    artistId: byline.first { $0.browseId?.hasPrefix("UC") == true }?.browseId,
+                    albumId: albumRun?.browseId
                 )
             }
             .filter { seen.insert($0.videoId).inserted }

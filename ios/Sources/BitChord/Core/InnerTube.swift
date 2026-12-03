@@ -7,9 +7,11 @@ enum InnerTubeError: LocalizedError {
     case http(Int)
     case malformed
     case noStream(String)
+    case refused(String)
 
     var errorDescription: String? {
         switch self {
+        case .refused(let why): "YouTube Music a refusé : \(why)"
         case .http(let code): "YouTube a répondu \(code)"
         case .malformed: "Réponse YouTube illisible"
         case .noStream(let why): "Aucun flux lisible (\(why))"
@@ -281,6 +283,158 @@ final class InnerTube: @unchecked Sendable {
             host: client.musicPlayerEndpoint ? musicHost : youtubeHost,
             extra: extra
         )
+    }
+
+    // MARK: Account actions (Innertube.kt: rate, playlist/*, subscription/*)
+
+    enum LikeStatus { case like, dislike, indifferent }
+
+    private func requireSession() throws {
+        if session == nil { throw AccountError.signedOut }
+    }
+
+    private func checkError(_ response: JSON) throws {
+        if let error = response.o("error") {
+            throw InnerTubeError.refused(error.s("message") ?? "refusé")
+        }
+    }
+
+    func rate(videoId: String, _ status: LikeStatus) async throws {
+        try requireSession()
+        let endpoint: String
+        switch status {
+        case .like: endpoint = "like/like"
+        case .dislike: endpoint = "like/dislike"
+        case .indifferent: endpoint = "like/removelike"
+        }
+        try checkError(try await post(endpoint, extra: ["target": ["videoId": videoId]]))
+    }
+
+    /// Saves a playlist or album (its playlist id) to the library, or removes it.
+    func savePlaylist(_ playlistId: String, saved: Bool) async throws {
+        try requireSession()
+        let id = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
+        try checkError(try await post(saved ? "like/like" : "like/removelike", extra: ["target": ["playlistId": id]]))
+    }
+
+    func setSubscribed(channelId: String, _ subscribed: Bool) async throws {
+        try requireSession()
+        let endpoint = subscribed ? "subscription/subscribe" : "subscription/unsubscribe"
+        try checkError(try await post(endpoint, extra: ["channelIds": [channelId]]))
+    }
+
+    /// Creates a private playlist, optionally with songs; returns its id.
+    func createPlaylist(title: String, videoIds: [String] = []) async throws -> String {
+        try requireSession()
+        var extra: [String: Any] = ["title": title, "description": "", "privacyStatus": "PRIVATE"]
+        if !videoIds.isEmpty { extra["videoIds"] = videoIds }
+        let response = try await post("playlist/create", extra: extra)
+        try checkError(response)
+        guard let id = response.s("playlistId") else { throw InnerTubeError.malformed }
+        return id
+    }
+
+    func deletePlaylist(_ playlistId: String) async throws {
+        try requireSession()
+        let id = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
+        try checkError(try await post("playlist/delete", extra: ["playlistId": id]))
+    }
+
+    private func editPlaylist(_ playlistId: String, actions: [[String: Any]]) async throws {
+        try requireSession()
+        let id = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
+        let response = try await post("browse/edit_playlist", extra: ["playlistId": id, "actions": actions])
+        try checkError(response)
+        if let status = response.s("status"), status != "STATUS_SUCCEEDED" {
+            throw InnerTubeError.refused(status)
+        }
+    }
+
+    func addToPlaylist(_ playlistId: String, videoIds: [String]) async throws {
+        try await editPlaylist(playlistId, actions: videoIds.map { ["action": "ACTION_ADD_VIDEO", "addedVideoId": $0] })
+    }
+
+    func removeFromPlaylist(_ playlistId: String, song: Song) async throws {
+        guard let setVideoId = song.setVideoId else { throw InnerTubeError.malformed }
+        try await editPlaylist(playlistId, actions: [[
+            "action": "ACTION_REMOVE_VIDEO", "setVideoId": setVideoId, "removedVideoId": song.videoId,
+        ]])
+    }
+
+    func renamePlaylist(_ playlistId: String, title: String) async throws {
+        try await editPlaylist(playlistId, actions: [["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title]])
+    }
+
+    /// The account's own playlists, for "Add to playlist" (editable ones first).
+    func ownPlaylists() async throws -> [ShelfItem] {
+        try requireSession()
+        let page = try await page(BrowseRoute(browseId: "FEmusic_liked_playlists", title: "Playlists"))
+        return page.shelves.flatMap(\.items).filter {
+            guard let id = $0.browseId else { return false }
+            // Liked music and auto playlists can't take songs.
+            return id.hasPrefix("VL") && !id.hasPrefix("VLRD") && id != "VLLM" && id != "VLSE"
+        }
+    }
+
+    // MARK: Play reporting (so plays reach the account's history and recommendations)
+
+    struct PlaybackTracking {
+        let playbackURL: String
+        let watchtimeURL: String?
+    }
+
+    func playbackTracking(videoId: String) async -> PlaybackTracking? {
+        guard session != nil else { return nil }
+        let response = try? await post("player", extra: [
+            "videoId": videoId,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+            "playbackContext": ["contentPlaybackContext": [
+                "html5Preference": "HTML5_PREF_WANTS",
+                "referer": "\(musicHost)/watch?v=\(videoId)",
+            ] as [String: Any]],
+        ])
+        guard let tracking = response?.o("playbackTracking"),
+              let playback = tracking.o("videostatsPlaybackUrl")?.s("baseUrl") else { return nil }
+        return PlaybackTracking(playbackURL: playback, watchtimeURL: tracking.o("videostatsWatchtimeUrl")?.s("baseUrl"))
+    }
+
+    static func newCPN() -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        return String((0..<16).map { _ in alphabet.randomElement()! })
+    }
+
+    /// The stats pings the web player sends; `watchedSeconds` nil is the start ping.
+    func pingStats(_ baseURL: String, cpn: String, watchedSeconds: Int? = nil, final: Bool = false) async {
+        guard let session, var components = URLComponents(string: baseURL) else { return }
+        var items = components.queryItems ?? []
+        items += [
+            URLQueryItem(name: "ver", value: "2"), URLQueryItem(name: "c", value: "WEB_REMIX"),
+            URLQueryItem(name: "cver", value: ClientInfo.webRemix.version), URLQueryItem(name: "cpn", value: cpn),
+            URLQueryItem(name: "cplayer", value: "UNIPLAYER"), URLQueryItem(name: "hl", value: hl),
+            URLQueryItem(name: "cr", value: gl),
+        ]
+        if let watchedSeconds {
+            items += [
+                URLQueryItem(name: "st", value: "0"), URLQueryItem(name: "et", value: String(watchedSeconds)),
+                URLQueryItem(name: "cmt", value: String(watchedSeconds)),
+                URLQueryItem(name: "state", value: final ? "paused" : "playing"),
+            ]
+            if final { items.append(URLQueryItem(name: "final", value: "1")) }
+        }
+        components.queryItems = items
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
+        request.setValue(ClientInfo.webUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(musicHost, forHTTPHeaderField: "Origin")
+        request.setValue(musicHost, forHTTPHeaderField: "X-Origin")
+        request.setValue("\(musicHost)/", forHTTPHeaderField: "Referer")
+        request.setValue(session.cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(session.authUser, forHTTPHeaderField: "X-Goog-AuthUser")
+        request.setValue(session.authorization(origin: musicHost), forHTTPHeaderField: "Authorization")
+        if let visitor = visitorData { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
+        _ = try? await URLSession.shared.data(for: request)
     }
 
     // MARK: Plumbing
