@@ -15,6 +15,10 @@ on:
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 
+# Read-only unless a job says otherwise.
+permissions:
+  contents: read
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -44,6 +48,9 @@ jobs:
     name: Unsigned .ipa
     runs-on: macos-latest
     timeout-minutes: 45
+    permissions:
+      # Only to publish the .ipa to the ios-nightly pre-release.
+      contents: write
     defaults:
       run:
         working-directory: ios
@@ -60,10 +67,17 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # Pinned and checksummed (the same build the Homebrew cask installs).
       - name: Install xtool
+        env:
+          XTOOL_VERSION: 1.24.0
+          XTOOL_SHA256: a56e98d69dea02a97a17e609f0ae8771c57ffaab23f1d62513fd9ada222026b3
         run: |
-          brew install xtool-org/tap/xtool
-          xtool --help | head -5
+          curl -fsSL -o "$RUNNER_TEMP/xtool.app.zip" \
+            "https://github.com/xtool-org/xtool/releases/download/$XTOOL_VERSION/xtool.app.zip"
+          echo "$XTOOL_SHA256  $RUNNER_TEMP/xtool.app.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xtool.app.zip" "$RUNNER_TEMP/xtool"
+          echo "$RUNNER_TEMP/xtool/xtool.app/Contents/Resources/bin" >> "$GITHUB_PATH"
 
       - name: Build
         run: xtool dev build --ipa --configuration release
@@ -82,3 +96,17 @@ jobs:
           name: BitChord-ios-unsigned
           path: dist/BitChord-unsigned.ipa
           if-no-files-found: error
+
+      # A fixed download link for the phone: SideStore and AltStore can install
+      # straight from it, no computer or GitHub login needed.
+      - name: Publish to the ios-nightly pre-release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view ios-nightly >/dev/null 2>&1; then
+            gh release create ios-nightly --prerelease --target "$GITHUB_SHA" \
+              --title "BitChord iOS (version de développement)" \
+              --notes "Dernière version compilée de l'app iOS (SwiftUI), non signée. À installer avec SideStore, AltStore ou Sideloadly."
+          fi
+          gh release upload ios-nightly ../dist/BitChord-unsigned.ipa --clobber
