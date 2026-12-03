@@ -114,5 +114,70 @@ check(growing.canGrow && GrowingWord(growing).sample(0, at: 400).scale > 1, "hel
 growing.endMs = 300
 check(!growing.canGrow, "quick word does not grow")
 
+// Top Picks (TopPicks.kt, AppleCatalogue.kt, AppleArtistPhotos.kt)
+check(normalizedArtistName("  Beyoncé   Knowles ") == "beyonce knowles", "artist name folding")
+check(AppleCatalogue.matchKey("KR$NA") == AppleCatalogue.matchKey("Krsna") && AppleCatalogue.matchKey("Vishal-Shekhar") == "vishalshekhar", "Apple match key")
+check(AppleCatalogue.titleKey("Night Drive (feat. X) - Single") == "nightdrive" && AppleCatalogue.titleKey("War") == nil, "Apple title key")
+check(AppleArtistPhotos.isArtistPhoto("https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages/ab/1/2/3/x/600x600bb.jpg")
+      && !AppleArtistPhotos.isArtistPhoto("https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/x/600x600bb.jpg"), "artist photo bucket")
+check(AppleArtistPhotos.parseOgImage(#"<meta property="og:image" content="https://is1-ssl.mzstatic.com/image/thumb/Features/v4/a/1200x630cw.png">"#)
+      == "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/a/1200x630cw.png", "og:image")
+check(TopPicks.yearOf("Single • 2019 • Remaster 2024") == 2024 && TopPicks.yearOf("Album") == 0, "release year")
+let historyRows = [
+    Song(videoId: "a", title: "A", artist: "One, Two", artistId: "UC1"),
+    Song(videoId: "b", title: "B", artist: "Two", artistId: "UC2"),
+    Song(videoId: "c", title: "C", artist: "One", artistId: "UC1"),
+    Song(videoId: "d", title: "D", artist: "Various Artists", artistId: "UC9"),
+]
+let rankedArtists = TopPicks.rankArtists(historyRows, [ArtistRef(name: "Three", browseId: "UC3")])
+check(rankedArtists.map { $0.browseId ?? "" } == ["UC1", "UC2", "UC3"] && rankedArtists.first?.name == "One", "artist ranking: \(rankedArtists)")
+let sample = TopPicks.weightedSample(Array(1...10), count: 3)
+check(sample.count == 3 && Set(sample).count == 3, "weighted sample")
+check(TopPickMood.core.allSatisfy(\.isCoreMood) && !TopPickMood.work.isCoreMood && TopPickMood.allCases.count == 28, "moods")
+check(TopPickMood.heartbreak.params == TopPickMood.feelingBlue.params && TopPickMood.work.shelfWords.contains("flow"), "mood categories")
+check(TopPicks.isMix(ShelfItem(title: "My Supermix", subtitle: "", thumbnailURL: nil, videoId: nil, browseId: "VLRDTMAK5uy_x"))
+      && TopPicks.watchTarget(ShelfItem(title: "", subtitle: "", thumbnailURL: nil, videoId: nil, browseId: "VLRDTMAK5uy_x"))?.playlistId == "RDTMAK5uy_x", "mix ids")
+let landing: JSON = [
+    "header": ["musicImmersiveHeaderRenderer": [
+        "title": ["runs": [["text": "Artist"]]],
+        "monthlyListenerCount": ["runs": [["text": "1,2 M auditeurs mensuels"]]],
+        "startRadioButton": ["buttonRenderer": ["navigationEndpoint": ["watchEndpoint": [
+            "playlistId": "RDEMabc", "videoId": "v1", "params": "wAEB%3D"]]]],
+        "playButton": ["buttonRenderer": ["navigationEndpoint": ["watchEndpoint": ["playlistId": "RDAOabc"]]]],
+    ] as JSON],
+    "contents": ["singleColumnBrowseResultsRenderer": ["tabs": [["tabRenderer": ["content": ["sectionListRenderer": ["contents": [
+        ["musicCarouselShelfRenderer": [
+            "header": ["musicCarouselShelfBasicHeaderRenderer": ["title": ["runs": [["text": "Singles"]]]]],
+            "contents": [["musicTwoRowItemRenderer": [
+                "title": ["runs": [["text": "New One"]]],
+                "subtitle": ["runs": [["text": "Single • 2025"]]],
+                "navigationEndpoint": ["browseEndpoint": ["browseId": "MPREb_1"]],
+            ] as JSON]],
+        ] as JSON],
+    ]]]]]]]],
+]
+let page = Parser.artistLanding(landing)
+check(page.name == "Artist" && page.radio?.params == "wAEB=" && page.shuffle?.playlistId == "RDAOabc"
+      && page.monthlyListenerCount == "1,2 M auditeurs mensuels" && page.sections.first?.items.first?.browseId == "MPREb_1",
+      "artist landing")
+let release = TopPicks.latestRelease([TopPicks.ArtistCard(page: page, browseId: "UC1")])
+check(release?.kind == .latestRelease && release?.title == "New One" && release?.artistName == "Artist", "latest release")
+let queue: JSON = ["contents": [
+    ["playlistPanelVideoWrapperRenderer": [
+        "primaryRenderer": ["playlistPanelVideoRenderer": [
+            "videoId": "omv", "title": ["runs": [["text": "Song"]]],
+            "longBylineText": ["runs": [["text": "Artist"], ["text": " • "], ["text": "12 M vues"]]],
+            "navigationEndpoint": ["watchEndpoint": ["watchEndpointMusicSupportedConfigs": ["watchEndpointMusicConfig": ["musicVideoType": "MUSIC_VIDEO_TYPE_OMV"]]]],
+        ] as JSON],
+        "counterpart": [["counterpartRenderer": ["playlistPanelVideoRenderer": [
+            "videoId": "atv", "title": ["runs": [["text": "Song"]]],
+            "longBylineText": ["runs": [["text": "Artist"], ["text": " • "], ["text": "Album"]]],
+            "navigationEndpoint": ["watchEndpoint": ["watchEndpointMusicSupportedConfigs": ["watchEndpointMusicConfig": ["musicVideoType": "MUSIC_VIDEO_TYPE_ATV"]]]],
+        ] as JSON]]],
+    ] as JSON],
+]]
+check(Parser.watchQueue(queue).map(\.videoId) == ["omv"] && Parser.watchQueue(queue).first?.isVideo == true, "watch queue keeps the row")
+check(Parser.watchQueue(queue, preferAudio: true).map(\.videoId) == ["atv"] && Parser.watchQueue(queue, preferAudio: true).first?.isVideo == false, "watch queue prefers audio")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

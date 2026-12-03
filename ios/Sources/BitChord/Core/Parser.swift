@@ -300,30 +300,124 @@ enum Parser {
 
     // MARK: Watch queue (radio)
 
-    static func watchQueue(_ root: JSON) -> [Song] {
+    /// Tracks of a watch queue (parseWatchQueue). With `preferAudio`, a row
+    /// YouTube pairs with its other version (an official video and its song)
+    /// comes back as the song, so it plays as audio straight away.
+    static func watchQueue(_ root: JSON, preferAudio: Bool = false) -> [Song] {
+        var replacements: [String: JSON] = [:]
+        if preferAudio {
+            for wrapper in JSONWalk.collect(root, "playlistPanelVideoWrapperRenderer") {
+                let primary = wrapper.o("primaryRenderer")?.o("playlistPanelVideoRenderer")
+                let others = wrapper.a("counterpart").compactMap { $0.o("counterpartRenderer")?.o("playlistPanelVideoRenderer") }
+                guard let primary, let primaryId = primary.s("videoId") else { continue }
+                guard let audio = ([primary] + others).first(where: { musicVideoType($0) == "MUSIC_VIDEO_TYPE_ATV" }) else { continue }
+                replacements[primaryId] = audio
+            }
+        }
         var seen = Set<String>()
-        // "counterpart" holds the video twin of each audio track; skip it.
+        // "counterpart" holds the other version of each row; only the row stands in the queue.
         return JSONWalk.collect(root, "playlistPanelVideoRenderer", skipping: ["counterpart"])
-            .compactMap { renderer -> Song? in
-                guard let videoId = renderer.s("videoId"),
-                      let title = renderer.o("title")?.runsText, !title.isEmpty else { return nil }
-                let byline = renderer.o("longBylineText")?.a("runs") ?? []
-                let linked = byline.filter { $0.browseId?.hasPrefix("UC") == true }.compactMap { $0.s("text") }
-                let plain = byline.compactMap { $0.s("text") }.joined()
-                    .components(separatedBy: " • ").first?.trimmingCharacters(in: .whitespaces)
-                let albumRun = byline.first { $0.browseId?.hasPrefix("MPRE") == true }
-                let album = albumRun?.s("text")
-                return Song(
-                    videoId: videoId,
-                    title: title,
-                    artist: linked.isEmpty ? (plain ?? "Artiste inconnu") : linked.joined(separator: ", "),
-                    album: album,
-                    thumbnailURL: bestThumbnail(renderer.o("thumbnail")?.a("thumbnails") ?? []),
-                    durationText: renderer.o("lengthText")?.runsText,
-                    artistId: byline.first { $0.browseId?.hasPrefix("UC") == true }?.browseId,
-                    albumId: albumRun?.browseId
-                )
+            .compactMap { found -> Song? in
+                guard let foundId = found.s("videoId") else { return nil }
+                return panelSong(replacements[foundId] ?? found)
             }
             .filter { seen.insert($0.videoId).inserted }
+    }
+
+    private static func musicVideoType(_ renderer: JSON) -> String? {
+        renderer.o("navigationEndpoint")?.o("watchEndpoint")?.o("watchEndpointMusicSupportedConfigs")?
+            .o("watchEndpointMusicConfig")?.s("musicVideoType")
+    }
+
+    /// One row of a watch queue (panelSong).
+    private static func panelSong(_ renderer: JSON) -> Song? {
+        guard let videoId = renderer.s("videoId"),
+              let title = renderer.o("title")?.runsText, !title.isEmpty else { return nil }
+        let byline = renderer.o("longBylineText")?.a("runs") ?? []
+        let linked = byline.filter { $0.browseId?.hasPrefix("UC") == true }.compactMap { $0.s("text") }
+        let texts = byline.compactMap { $0.s("text") }
+        let plain = texts.prefix { !$0.contains("•") }.joined().trimmingCharacters(in: .whitespaces)
+        let albumRun = byline.first { $0.browseId?.hasPrefix("MPRE") == true }
+        // A catalogue track is credited "Artist • Album • Year"; its music
+        // video "Artist • 417M views • 2.4M likes".
+        let type = musicVideoType(renderer)
+        let isVideo = type.map { $0 != "MUSIC_VIDEO_TYPE_ATV" }
+            ?? texts.contains { $0.localizedCaseInsensitiveContains("views") || $0.localizedCaseInsensitiveContains("vues") }
+        return Song(
+            videoId: videoId,
+            title: title,
+            artist: linked.isEmpty ? (plain.isEmpty ? "Artiste inconnu" : plain) : linked.joined(separator: ", "),
+            album: albumRun?.s("text"),
+            thumbnailURL: bestThumbnail(renderer.o("thumbnail")?.a("thumbnails") ?? []),
+            durationText: renderer.o("lengthText")?.runsText,
+            isVideo: isVideo,
+            artistId: byline.first { $0.browseId?.hasPrefix("UC") == true }?.browseId,
+            albumId: albumRun?.browseId,
+            explicit: JSONWalk.collect(renderer, "musicInlineBadgeRenderer")
+                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil
+        )
+    }
+
+    /// Every card on a page of two-row items, wherever it sits (parseTwoRowItemsDeep).
+    static func twoRowItemsDeep(_ root: JSON) -> [ShelfItem] {
+        JSONWalk.collect(root, "musicTwoRowItemRenderer").compactMap(twoRowItem)
+    }
+
+    // MARK: Artist landing (parseArtistPage)
+
+    static func artistLanding(_ root: JSON) -> ArtistLanding {
+        let sections = root.o("contents")?.o("singleColumnBrowseResultsRenderer")?.a("tabs").first?
+            .o("tabRenderer")?.o("content")?.o("sectionListRenderer")?.a("contents") ?? []
+        let header = root.o("header")
+        let immersive = header?.o("musicImmersiveHeaderRenderer")
+        let visual = header?.o("musicVisualHeaderRenderer")
+        let name = (immersive ?? visual)?.o("title")?.runsText
+        var songs: [Song] = []
+        var shelves: [HomeShelf] = []
+        for section in sections {
+            if let shelf = section.o("musicShelfRenderer") {
+                songs += shelf.a("contents").compactMap {
+                    $0.o("musicResponsiveListItemRenderer").flatMap { song(from: $0, fallbackArtist: name) }
+                }
+            }
+            if let carousel = section.o("musicCarouselShelfRenderer") {
+                let title = carousel.o("header")?.o("musicCarouselShelfBasicHeaderRenderer")?.o("title")?.runsText ?? ""
+                let items = carousel.a("contents").compactMap { twoRowItem($0.o("musicTwoRowItemRenderer")) }
+                    .filter { $0.browseId != nil || $0.isVideo }
+                if !title.trimmingCharacters(in: .whitespaces).isEmpty && !items.isEmpty {
+                    shelves.append(HomeShelf(title: title, strapline: nil, items: items, isList: false))
+                }
+            }
+        }
+        let thumbs = (immersive?.o("thumbnail") ?? visual?.o("foregroundThumbnail") ?? visual?.o("thumbnail"))?
+            .o("musicThumbnailRenderer")?.o("thumbnail")?.a("thumbnails")
+            ?? header.flatMap { JSONWalk.collect($0, "musicThumbnailRenderer").first }?.o("thumbnail")?.a("thumbnails")
+            ?? []
+        let button2 = immersive?.o("subscriptionButton2")?.o("subscribeButtonRenderer")
+        let button1 = immersive?.o("subscriptionButton")?.o("subscribeButtonRenderer")
+        func firstRun(_ text: JSON?) -> String? {
+            guard let text else { return nil }
+            let value = text.a("runs").first?.s("text") ?? text.s("simpleText")
+            return value?.isEmpty == false ? value : nil
+        }
+        func watchTarget(_ button: String) -> WatchTarget? {
+            guard let endpoint = immersive?.o(button)?.o("buttonRenderer")?.o("navigationEndpoint")?.o("watchEndpoint"),
+                  let playlistId = endpoint.s("playlistId") else { return nil }
+            // The params arrive percent-encoded; `next` wants them as base64.
+            return WatchTarget(playlistId: playlistId, videoId: endpoint.s("videoId"),
+                               params: endpoint.s("params").map { $0.removingPercentEncoding ?? $0 })
+        }
+        return ArtistLanding(
+            name: name?.isEmpty == false ? name : nil,
+            songs: songs,
+            sections: shelves,
+            thumbnailURL: bestThumbnail(thumbs, size: 800),
+            subscriberCountText: firstRun(button2?.o("subscriberCountWithSubscribeText"))
+                ?? firstRun(button1?.o("longSubscriberCountText"))
+                ?? firstRun(button1?.o("shortSubscriberCountText")),
+            monthlyListenerCount: firstRun(immersive?.o("monthlyListenerCount")),
+            radio: watchTarget("startRadioButton"),
+            shuffle: watchTarget("playButton")
+        )
     }
 }

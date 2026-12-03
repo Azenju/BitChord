@@ -8,23 +8,8 @@ struct HomeView: View {
     @EnvironmentObject private var account: AccountStore
 
     @EnvironmentObject private var library: LibraryStore
-
-    /// Top Picks: the listener's stations, the mood of the day, and the newest
-    /// releases the feed offers (TopPicksShelf.kt).
-    private var topPicks: [TopPick] {
-        var picks: [TopPick] = []
-        if !(library.history.isEmpty && library.liked.isEmpty) { picks.append(.personal) }
-        picks.append(.mood(Mood.ofTheDay))
-        let releases = shelves.flatMap(\.items)
-            .filter { ($0.browseId ?? "").hasPrefix("MPRE") }
-        var seen = Set<String>()
-        for item in releases where seen.insert(item.browseId ?? "").inserted {
-            picks.append(.release(item))
-            if seen.count == 3 { break }
-        }
-        if library.liked.count + library.history.count > 3 { picks.append(.discovery) }
-        return picks
-    }
+    @ObservedObject private var topPicks = TopPicksModel.shared
+    @State private var showMoods = false
 
     var body: some View {
         ScrollView {
@@ -34,8 +19,10 @@ struct HomeView: View {
                     SignInBanner { showSettings = true }
                         .padding(.bottom, 8)
                 }
-                if !shelves.isEmpty {
-                    TopPicksShelf(picks: topPicks)
+                if let picks = topPicks.picks, !picks.isEmpty {
+                    TopPicksShelf(picks: picks, listenerName: account.session?.name)
+                } else if topPicks.picks == nil && topPicks.loading {
+                    TopPicksSkeleton()
                 }
                 if shelves.isEmpty && error == nil {
                     FeedSkeleton()
@@ -43,7 +30,7 @@ struct HomeView: View {
                     MessageState(message: error, actionLabel: "Réessayer") { Task { await load() } }
                 } else {
                     ForEach(Array(shelves.enumerated()), id: \.element.id) { index, shelf in
-                        if index == 1 { FindYourMoodShelf() }
+                        if index == 1 { FindYourMoodShelf { showMoods = true } }
                         ShelfSection(shelf: shelf, index: index)
                     }
                 }
@@ -59,11 +46,19 @@ struct HomeView: View {
                 Button { showSettings = true } label: { AccountBadge(size: 30) }
             }
         }
+        .navigationDestination(isPresented: $showMoods) { MoodGridPage() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .refreshable { await load() }
-        .task { if shelves.isEmpty { await load() } }
+        .task {
+            topPicks.restore(listener: TopPicksModel.listenerKey(account.session))
+            if shelves.isEmpty { await load() }
+        }
         // Signed in or out: the home is not the same one.
         .onChange(of: account.generation) { Task { await load() } }
+        // Back in the foreground in a new hour of the clock: the next row.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            loadTopPicks()
+        }
         .browseDestinations()
         .miniPlayerInset()
     }
@@ -77,6 +72,12 @@ struct HomeView: View {
         } catch {
             self.error = error.localizedDescription
         }
+        loadTopPicks()
+    }
+
+    private func loadTopPicks() {
+        topPicks.load(listener: TopPicksModel.listenerKey(account.session), shelves: shelves,
+                      local: TopPicksModel.localTaste(library))
     }
 }
 

@@ -8,6 +8,23 @@ struct RadioView: View {
     @EnvironmentObject private var account: AccountStore
     @State private var mixes: [HomeShelf] = []
 
+    @ObservedObject private var topPicks = TopPicksModel.shared
+
+    /// The two Made for You stations off the Top Picks row; without one, the
+    /// personal station is a radio off the latest track, as on Android.
+    private var stations: [TopPick] {
+        let built = topPicks.picks ?? []
+        var out: [TopPick] = []
+        if let personal = built.first(where: { $0.kind == .personalStation }) {
+            out.append(personal)
+        } else if let seed = library.history.first ?? library.liked.first {
+            out.append(TopPick(kind: .personalStation,
+                               watch: WatchTarget(playlistId: "RDAMVM\(seed.videoId)", videoId: seed.videoId)))
+        }
+        if let discovery = built.first(where: { $0.kind == .discoveryStation }) { out.append(discovery) }
+        return out
+    }
+
     private var seeds: [Song] {
         var seen = Set<String>()
         return (library.history + library.liked).filter { seen.insert($0.artist).inserted }.prefix(20).map { $0 }
@@ -25,16 +42,14 @@ struct RadioView: View {
                     .padding(.vertical, 40)
                 } else {
                     HStack(spacing: 12) {
-                        Button { StationLauncher.personal(player: player, library: library) } label: {
-                            BrandedPickCard(pick: .personal, listener: account.session?.name)
-                                .aspectRatio(0.75, contentMode: .fit)
+                        ForEach(stations) { pick in
+                            let text = PickText(pick, listenerName: account.session?.name)
+                            Button { TopPickLauncher.open(pick, label: text.title, player: player) } label: {
+                                TopPickCard(pick: pick, text: text)
+                                    .aspectRatio(0.75, contentMode: .fit)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
-                        Button { StationLauncher.discovery(player: player, library: library) } label: {
-                            BrandedPickCard(pick: .discovery, listener: nil)
-                                .aspectRatio(0.75, contentMode: .fit)
-                        }
-                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, Theme.gutter)
                     .padding(.top, 8)

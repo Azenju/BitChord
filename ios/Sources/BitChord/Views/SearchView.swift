@@ -173,33 +173,18 @@ struct SearchView: View {
     }
 }
 
-/// Every mood as a two-column grid of tiles.
+/// Every mood and activity as tiles, two to a row (MoodGridPage's tiles).
 struct MoodGrid: View {
     @EnvironmentObject private var player: PlayerModel
-    @State private var loading: String?
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
-            ForEach(Mood.core + Mood.activities) { mood in
-                Button { start(mood) } label: {
-                    GeometryReader { geo in
-                        MoodTile(mood: mood, loading: loading == mood.id, size: geo.size.width)
-                    }
-                    .aspectRatio(0.78, contentMode: .fit)
-                }
-                .buttonStyle(.plain)
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: Theme.libraryGridSpacing, alignment: .top),
+                            GridItem(.flexible(), spacing: Theme.libraryGridSpacing, alignment: .top)],
+                  spacing: 20) {
+            ForEach(TopPickMood.allCases) { mood in
+                MoodTile(mood: mood) { TopPickLauncher.playMood(mood, player: player) }
             }
         }
         .padding(.horizontal, Theme.gutter)
-    }
-
-    private func start(_ mood: Mood) {
-        loading = mood.id
-        Task {
-            do { try await StationLauncher.mood(mood, player: player) } catch {
-                player.errorMessage = "Impossible de lancer « \(mood.title) » : \(error.localizedDescription)"
-            }
-            loading = nil
-        }
     }
 }

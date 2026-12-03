@@ -464,6 +464,67 @@ final class InnerTube: @unchecked Sendable {
         try await browse(browseId, params: params)
     }
 
+    // MARK: Top Picks (YtMusicRepository: artistLanding, watchQueue, mixedForYou, recentHistory)
+
+    /// The artist's landing page alone, one request: header, Mix and Shuffle, the first card of each shelf.
+    func artistLanding(_ browseId: String) async throws -> ArtistLanding {
+        Parser.artistLanding(try await browse(browseId))
+    }
+
+    /// The queue a watch target starts (a mix, a playlist radio, an artist's
+    /// Mix or Shuffle). Music videos are dropped, as everywhere a queue is
+    /// built for the listener rather than picked by them.
+    func watchQueue(_ target: WatchTarget) async throws -> [Song] {
+        Parser.watchQueue(try await nextPlaylist(target.playlistId, videoId: target.videoId, params: target.params))
+            .filter { !$0.isVideo }
+    }
+
+    /// A playlist's tracks as a watch queue, each as audio where YouTube pairs it.
+    func playlistAsAudio(_ playlistId: String) async throws -> [Song] {
+        Parser.watchQueue(try await nextPlaylist(playlistId), preferAudio: true)
+    }
+
+    private func nextPlaylist(_ playlistId: String, videoId: String? = nil, params: String? = nil) async throws -> JSON {
+        var extra: [String: Any] = ["playlistId": playlistId, "isAudioOnly": true]
+        if let videoId { extra["videoId"] = videoId }
+        if let params { extra["params"] = params }
+        return try await post("next", extra: extra)
+    }
+
+    /// The signed-in "Mixed for you" page: Supermix, Discover Mix, New Release Mix, My Mixes.
+    func mixedForYou() async throws -> [ShelfItem] {
+        guard session != nil else { return [] }
+        return Parser.twoRowItemsDeep(try await browse("FEmusic_mixed_for_you"))
+    }
+
+    /// A mood or genre category's playlist shelves, kept for the process.
+    func moodShelves(_ params: String) async throws -> [HomeShelf] {
+        if let cached = memo.withLock({ $0.moods[params] }) { return cached }
+        let shelves = Parser.homeShelves(try await browse("FEmusic_moods_and_genres_category", params: params))
+        memo.withLock { $0.moods[params] = shelves }
+        return shelves
+    }
+
+    /// The account's listening history, at most two minutes old (recentHistory).
+    func recentHistory() async throws -> [Song] {
+        guard let cookie = session?.cookie else { return [] }
+        let now = Date()
+        if let cached = memo.withLock({ $0.history }), cached.cookie == cookie, now.timeIntervalSince(cached.at) < 120 {
+            return cached.songs
+        }
+        var seen = Set<String>()
+        let songs = Parser.songs(try await browse("FEmusic_history")).filter { seen.insert($0.videoId).inserted }
+        memo.withLock { $0.history = (cookie, now, songs) }
+        return songs
+    }
+
+    private struct Memo {
+        var moods: [String: [HomeShelf]] = [:]
+        var history: (cookie: String, at: Date, songs: [Song])?
+    }
+
+    private let memo = Locked(Memo())
+
     // MARK: Plumbing
 
     private func browse(_ browseId: String, params: String? = nil) async throws -> JSON {
