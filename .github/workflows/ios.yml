@@ -22,7 +22,8 @@ concurrency:
 jobs:
   ipa:
     name: Unsigned .ipa
-    runs-on: macos-26
+    # macos-15 rather than macos-26: the newer image is often short of runners.
+    runs-on: macos-15
     timeout-minutes: 45
     defaults:
       run:
@@ -30,8 +31,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Toolchain
+      # The app uses iOS 26 APIs (behind #available), so build with the newest
+      # Xcode on the image.
+      - name: Select the newest Xcode
         run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
           xcodebuild -version
           swift --version
 
