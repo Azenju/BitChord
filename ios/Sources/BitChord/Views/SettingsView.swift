@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var addons = AddonStore.shared
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var player: PlayerModel
     @State private var showLogin = false
     @Environment(\.dismiss) private var dismiss
     /// Pushed inside another navigation stack rather than shown as a sheet.
@@ -54,6 +55,14 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    Toggle(isOn: $player.dontRepeatSuggestions) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Ne pas répéter les chansons dans la session actuelle", systemImage: "clock.arrow.circlepath")
+                            Text("La lecture automatique ne proposera pas une chanson déjà jouée ou suggérée pendant cette session")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     NavigationLink {
                         AddonsView()
                     } label: {

@@ -32,6 +32,10 @@ final class PlayerModel: ObservableObject {
     @Published var playingFrom: String?
     /// Android's ∞: keep playing similar songs once the queue runs out.
     @Published var autoplay = true
+    /// AutoPlay won't suggest a song already played or suggested this session.
+    @Published var dontRepeatSuggestions = UserDefaults.standard.bool(forKey: "player.dontRepeatSuggestions") {
+        didSet { UserDefaults.standard.set(dontRepeatSuggestions, forKey: "player.dontRepeatSuggestions") }
+    }
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
 
@@ -47,7 +51,14 @@ final class PlayerModel: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
-    private var radioTask: Task<Void, Never>?
+    /// The AutoPlay top-up in flight, and the track it was seeded for.
+    private var autoplayTask: Task<Void, Never>?
+    private var autoplaySeed: String?
+    /// Queue entries AutoPlay added (Android's QueueTier.AUTOPLAY).
+    private var autoplayIds: Set<String> = []
+    /// Everything played or suggested this session, for "don't repeat".
+    private var sessionSongHistory: [Song] = []
+    private var radioRequest = 0
     /// The account's play report for the current track (Innertube.kt's stats pings).
     private var report: (videoId: String, cpn: String, tracking: InnerTube.PlaybackTracking?)?
     private var lyricsTask: Task<Void, Never>?
@@ -99,6 +110,7 @@ final class PlayerModel: ObservableObject {
     func play(_ songs: [Song], startAt: Int = 0, source: String? = nil) {
         guard songs.indices.contains(startAt) else { return }
         playingFrom = source
+        resetAutoplay()
         queue = songs
         index = startAt
         loadCurrent()
@@ -108,14 +120,34 @@ final class PlayerModel: ObservableObject {
         play(songs.shuffled(), source: source)
     }
 
-    /// Plays one song, then keeps going with YouTube Music's radio for it.
+    /// The station every song menu offers (MainActivity.startRadio): YouTube
+    /// Music's radio for the song, loaded before the player is touched so a
+    /// failed request leaves the current queue playing.
     func startRadio(from song: Song, source: String? = nil) {
-        radioTask?.cancel()
-        radioTask = nil
-        playingFrom = source ?? "Radio · \(song.title)"
-        queue = [song]
-        index = 0
-        loadCurrent()
+        radioRequest += 1
+        let request = radioRequest
+        Task { [weak self] in
+            let related = (try? await Self.loadAutoplayTracks(existing: [song], seedSong: song,
+                                                               limit: Self.initialRadioTracks)) ?? []
+            guard let self, request == self.radioRequest else { return }
+            guard !related.isEmpty else {
+                Navigator.shared.show("Impossible de charger ces titres")
+                return
+            }
+            self.resetAutoplay()
+            self.playingFrom = source ?? song.title
+            if let current = self.current, current.videoId == song.videoId {
+                // The song keeps playing where it is; only what follows changes.
+                self.queue = [current] + related
+                self.index = 0
+                self.autoplayIds = Set(related.map(\.videoId))
+            } else {
+                self.queue = [song] + related
+                self.index = 0
+                self.autoplayIds = Set(related.map(\.videoId))
+                self.loadCurrent()
+            }
+        }
     }
 
     func playNext(_ song: Song) {
@@ -208,10 +240,13 @@ final class PlayerModel: ObservableObject {
         } else if repeatMode == .all, !queue.isEmpty {
             index = 0
             loadCurrent()
-        } else if autoplay, let seed = current {
-            // End of the queue: extend it with the radio, then move on.
+        } else if autoplay, repeatMode != .all, current != nil {
+            // End of the queue: nothing left to seed from, so AutoPlay forgets
+            // its last seed and asks again (autoplayQueueNeedsRefresh).
+            if autoplayTask == nil { autoplaySeed = nil }
+            loadAutoplayForCurrentTrack()
             Task {
-                await extendWithRadio(seed: seed)
+                await autoplayTask?.value
                 if index + 1 < queue.count {
                     index += 1
                     loadCurrent()
@@ -272,9 +307,7 @@ final class PlayerModel: ObservableObject {
         loadArtwork(for: song)
         loadLyrics(for: song)
         resolveAndPlay(song)
-        if autoplay, index >= queue.count - 2 {
-            Task { await extendWithRadio(seed: queue.last ?? song) }
-        }
+        loadAutoplayForCurrentTrack()
     }
 
     private func resolveAndPlay(_ song: Song) {
@@ -396,16 +429,89 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    private func extendWithRadio(seed: Song) async {
-        if let radioTask { return await radioTask.value }
-        let task = Task { [weak self] in
-            guard let songs = try? await InnerTube.shared.radio(videoId: seed.videoId), let self else { return }
-            let known = Set(self.queue.map(\.videoId))
-            self.queue.append(contentsOf: songs.filter { !known.contains($0.videoId) })
+    // MARK: AutoPlay (Autoplay.kt, PlaybackService.loadAutoplayForCurrentTrack)
+
+    /// Most AutoPlay-suggested tracks kept queued ahead of the current one.
+    static let maxQueuedAutoplay = 10
+    /// The explicit station's first batch.
+    static let initialRadioTracks = 24
+
+    /// Loads and de-duplicates one AutoPlay batch off the seed's radio.
+    nonisolated static func loadAutoplayTracks(existing: [Song], seedSong: Song, limit: Int) async throws -> [Song] {
+        let related = try await InnerTube.shared.radio(videoId: seedSong.videoId)
+        return QueueBuilder.extend(existing, related, limit: limit)
+    }
+
+    private func resetAutoplay() {
+        autoplayTask?.cancel()
+        autoplayTask = nil
+        autoplaySeed = nil
+        autoplayIds = []
+    }
+
+    private func autoplayStillFor(_ song: Song) -> Bool {
+        autoplay && repeatMode != .all && current?.videoId == song.videoId
+    }
+
+    private var queuedAutoplay: Int {
+        guard index + 1 < queue.count else { return 0 }
+        return queue[(index + 1)...].filter { autoplayIds.contains($0.videoId) }.count
+    }
+
+    /// Tops the queue back up to ten AutoPlay tracks ahead of the current one,
+    /// on every track change, so a played suggestion is replaced by a new one
+    /// at the end rather than everything arriving in one burst.
+    private func loadAutoplayForCurrentTrack() {
+        guard autoplay, repeatMode != .all, let current else { return }
+        if dontRepeatSuggestions { sessionSongHistory.append(current) }
+        let needed = Self.maxQueuedAutoplay - queuedAutoplay
+        if needed <= 0 { return }
+        if autoplaySeed == current.videoId { return }
+        autoplaySeed = current.videoId
+        autoplayTask?.cancel()
+        autoplayTask = Task { [weak self] in
+            defer { if let self, self.autoplaySeed == current.videoId { self.autoplayTask = nil } }
+            var remaining = needed
+            var emptyRefreshesRemaining = 1
+            // Which song seeds the radio: this one first, then, when its radio
+            // has nothing new left, the songs before it, one further back each time.
+            var seedBack = 0
+            while !Task.isCancelled {
+                guard let model = self, model.autoplayStillFor(current) else { return }
+                let existing = model.queue + (model.dontRepeatSuggestions ? model.sessionSongHistory : [])
+                let at = model.index - seedBack
+                let seedSong = seedBack == 0 || at < 0 ? current : model.queue[at]
+                let resolved = (try? await Self.loadAutoplayTracks(existing: existing, seedSong: seedSong, limit: remaining)) ?? []
+                guard !Task.isCancelled, let latest = self, latest.autoplayStillFor(current) else { return }
+                if !resolved.isEmpty {
+                    // The queue may have changed while the request was out.
+                    let room = Self.maxQueuedAutoplay - latest.queuedAutoplay
+                    let fresh = resolved
+                        .filter { song in !latest.queue.contains { QueueBuilder.isSameRecording($0, song) } }
+                        .prefix(max(room, 0))
+                    latest.queue.append(contentsOf: fresh)
+                    latest.autoplayIds.formUnion(fresh.map(\.videoId))
+                    if latest.dontRepeatSuggestions { latest.sessionSongHistory += resolved }
+                    return
+                }
+                // Nothing new: while this song is the end of the queue, ask
+                // again, once quickly, then every 15 s while it plays.
+                let end = latest.index
+                guard end == latest.queue.count - 1 else { return }
+                if emptyRefreshesRemaining > 0 {
+                    emptyRefreshesRemaining -= 1
+                    try? await Task.sleep(for: .seconds(2))
+                } else {
+                    try? await Task.sleep(for: .seconds(15))
+                    // Paused: wait for play rather than asking on behalf of nobody.
+                    while !Task.isCancelled, self?.player.timeControlStatus == .paused {
+                        try? await Task.sleep(for: .seconds(15))
+                    }
+                    seedBack = end - (seedBack + 1) >= 0 ? seedBack + 1 : 0
+                }
+                remaining = Self.maxQueuedAutoplay
+            }
         }
-        radioTask = task
-        await task.value
-        radioTask = nil
     }
 
     private func loadArtwork(for song: Song) {

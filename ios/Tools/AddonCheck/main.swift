@@ -176,8 +176,22 @@ let queue: JSON = ["contents": [
         ] as JSON]]],
     ] as JSON],
 ]]
-check(Parser.watchQueue(queue).map(\.videoId) == ["omv"] && Parser.watchQueue(queue).first?.isVideo == true, "watch queue keeps the row")
+check(Parser.watchQueue(queue).map(\.videoId) == ["omv", "atv"] && Parser.watchQueue(queue).map(\.isVideo) == [true, false], "watch queue reads both halves")
 check(Parser.watchQueue(queue, preferAudio: true).map(\.videoId) == ["atv"] && Parser.watchQueue(queue, preferAudio: true).first?.isVideo == false, "watch queue prefers audio")
+
+// AutoPlay (QueueBuilder.kt)
+check(QueueBuilder.normalisedTitle("Kesariya (From \"Brahmastra\") | Official Video") == "kesariya", "normalised title: \(QueueBuilder.normalisedTitle("Kesariya (From \"Brahmastra\") | Official Video"))")
+check(QueueBuilder.normalisedTitle("Song [Official Music Video] (Remix)") == "song remix", "noise vs remix")
+check(QueueBuilder.artistSet("Pritam, Arijit Singh & Shilpa Rao") == ["pritam", "arijit singh", "shilpa rao"], "artist set")
+check(QueueBuilder.artistSet("Drake feat. Rihanna") == ["drake", "rihanna"] && QueueBuilder.artistSet("Adele - Topic") == ["adele"], "artist set feat/topic: \(QueueBuilder.artistSet("Drake feat. Rihanna"))")
+check(QueueBuilder.isSameRecording(Song(videoId: "1", title: "Hello (Official Video)", artist: "Adele"),
+                                   Song(videoId: "2", title: "Hello", artist: "Adele - Topic")), "same recording")
+let seed = Song(videoId: "s", title: "Seed", artist: "A")
+let candidates = (1...6).map { Song(videoId: "a\($0)", title: "A\($0)", artist: "A") }
+    + (1...3).map { Song(videoId: "b\($0)", title: "B\($0)", artist: "B") }
+    + [Song(videoId: "v", title: "V", artist: "C", isVideo: true), Song(videoId: "dup", title: "Seed", artist: "A")]
+let batch = QueueBuilder.extend([seed], candidates, limit: 10)
+check(batch.map(\.videoId) == ["a1", "a2", "a3", "a4", "b1", "b2"], "extend caps artists, drops videos and repeats: \(batch.map(\.videoId))")
 
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

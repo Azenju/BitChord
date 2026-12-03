@@ -315,8 +315,9 @@ enum Parser {
             }
         }
         var seen = Set<String>()
-        // "counterpart" holds the other version of each row; only the row stands in the queue.
-        return JSONWalk.collect(root, "playlistPanelVideoRenderer", skipping: ["counterpart"])
+        // "counterpart" holds the other version of each row. Asked for audio, the
+        // pair stands in the queue as one row; otherwise both halves are read.
+        return JSONWalk.collect(root, "playlistPanelVideoRenderer", skipping: preferAudio ? ["counterpart"] : [])
             .compactMap { found -> Song? in
                 guard let foundId = found.s("videoId") else { return nil }
                 return panelSong(replacements[foundId] ?? found)
