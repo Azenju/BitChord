@@ -1,9 +1,122 @@
 import SwiftUI
 
+/// The Home feed as MainViewModel.loadHome assembles it: the core feed, the
+/// account's Recents at the head, and the supplementary browses, each shown
+/// as it lands; shelves that repeat one already up are dropped, and the feed
+/// pages on as the list nears its end.
+@MainActor
+final class HomeFeedModel: ObservableObject {
+    enum State {
+        case loading
+        case failure(String)
+        case success([HomeShelf])
+    }
+
+    @Published private(set) var state: State = .loading
+    @Published private(set) var loadingMore = false
+    @Published private(set) var recentlyPlayedLoading = false
+
+    private var generation = 0
+    private var continuation: String?
+    private var seenTitles = Set<String>()
+
+    var shelves: [HomeShelf] {
+        if case .success(let shelves) = state { return shelves }
+        return []
+    }
+
+    var hasLoaded: Bool {
+        if case .loading = state { return false }
+        return true
+    }
+
+    func load(signedIn: Bool) async {
+        generation += 1
+        let current = generation
+        state = .loading
+        continuation = nil
+        seenTitles = []
+        loadingMore = false
+        recentlyPlayedLoading = signedIn
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                do {
+                    let feed = try await InnerTube.shared.homeFeed()
+                    guard current == self.generation else { return }
+                    self.continuation = feed.continuation
+                    self.publish(feed.shelves)
+                } catch {
+                    guard current == self.generation else { return }
+                    if case .success = self.state { return }
+                    self.state = .failure(error.localizedDescription)
+                }
+            }
+            if signedIn {
+                group.addTask { @MainActor in
+                    let shelf = try? await InnerTube.shared.homeRecentlyPlayed()
+                    guard current == self.generation else { return }
+                    self.recentlyPlayedLoading = false
+                    if let shelf { self.publish([shelf], prepend: true) }
+                }
+            }
+            for browseId in InnerTube.homeSupplementBrowseIds {
+                group.addTask { @MainActor in
+                    guard let shelves = try? await InnerTube.shared.homeSupplement(browseId),
+                          current == self.generation else { return }
+                    self.publish(shelves)
+                }
+            }
+        }
+    }
+
+    /// A pull to refresh: the feed again without blanking the page first.
+    func refresh(signedIn: Bool) async {
+        generation += 1
+        let current = generation
+        async let recent = signedIn ? (try? await InnerTube.shared.homeRecentlyPlayed()) : nil
+        if let feed = try? await InnerTube.shared.homeFeed(), current == generation {
+            continuation = feed.continuation
+            seenTitles = []
+            let shelves = feed.shelves.withoutRepeats(of: []).filter { seenTitles.insert($0.title.lowercased()).inserted }
+            if !shelves.isEmpty { state = .success(shelves) }
+        }
+        if let shelf = await recent, current == generation { publish([shelf], prepend: true) }
+    }
+
+    private func publish(_ shelves: [HomeShelf], prepend: Bool = false) {
+        let existing = self.shelves
+        if prepend {
+            // YouTube's own feed can carry a stale "Recently played": the history wins.
+            let replacing = Set(shelves.map { $0.title.lowercased() })
+            seenTitles.formUnion(replacing)
+            state = .success(shelves + existing.filter { !replacing.contains($0.title.lowercased()) })
+            return
+        }
+        let added = shelves.withoutRepeats(of: existing).filter { seenTitles.insert($0.title.lowercased()).inserted }
+        if !added.isEmpty { state = .success(existing + added) }
+    }
+
+    /// The next page of the feed, asked within three shelves of the end. A
+    /// page with nothing new means the feed has looped: treat it as the end.
+    func loadMore() {
+        guard let token = continuation, !loadingMore, hasLoaded else { return }
+        let current = generation
+        loadingMore = true
+        Task {
+            if let feed = try? await InnerTube.shared.moreHome(token), current == generation {
+                let existing = shelves
+                let added = feed.shelves.withoutRepeats(of: existing)
+                    .filter { seenTitles.insert($0.title.lowercased()).inserted }
+                continuation = added.isEmpty ? nil : feed.continuation
+                if !added.isEmpty { state = .success(existing + added) }
+            }
+            if current == generation { loadingMore = false }
+        }
+    }
+}
+
 struct HomeView: View {
-    @State private var shelves: [HomeShelf] = []
-    @State private var isLoading = false
-    @State private var error: String?
+    @StateObject private var feed = HomeFeedModel()
     @State private var showSettings = false
     @EnvironmentObject private var account: AccountStore
 
@@ -24,15 +137,21 @@ struct HomeView: View {
                 } else if topPicks.picks == nil && topPicks.loading {
                     TopPicksSkeleton()
                 }
-                if shelves.isEmpty && error == nil {
+                switch feed.state {
+                case .loading:
+                    if feed.recentlyPlayedLoading { RecentlyPlayedSkeleton() }
                     FeedSkeleton()
-                } else if shelves.isEmpty, let error {
-                    MessageState(message: error, actionLabel: "Réessayer") { Task { await load() } }
-                } else {
+                case .failure(let message):
+                    MessageState(message: message, actionLabel: "Réessayer") { Task { await load() } }
+                case .success(let shelves):
+                    if feed.recentlyPlayedLoading { RecentlyPlayedSkeleton() }
                     ForEach(Array(shelves.enumerated()), id: \.element.id) { index, shelf in
+                        // Find Your Mood follows the lead shelf, as on Apple Music's Home.
                         if index == 1 { FindYourMoodShelf { showMoods = true } }
                         ShelfSection(shelf: shelf, index: index)
+                            .onAppear { if index >= shelves.count - 3 { feed.loadMore() } }
                     }
+                    if feed.loadingMore { ShelfSkeleton(index: 0) }
                 }
             }
             .padding(.bottom, 8)
@@ -48,10 +167,13 @@ struct HomeView: View {
         }
         .navigationDestination(isPresented: $showMoods) { MoodGridPage() }
         .sheet(isPresented: $showSettings) { SettingsView() }
-        .refreshable { await load() }
+        .refreshable {
+            loadTopPicks()
+            await feed.refresh(signedIn: account.isSignedIn)
+        }
         .task {
             topPicks.restore(listener: TopPicksModel.listenerKey(account.session))
-            if shelves.isEmpty { await load() }
+            if !feed.hasLoaded || feed.shelves.isEmpty { await load() }
         }
         // Signed in or out: the home is not the same one.
         .onChange(of: account.generation) { Task { await load() } }
@@ -64,19 +186,16 @@ struct HomeView: View {
     }
 
     private func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            shelves = try await InnerTube.shared.home()
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+        // Top Picks reads the account's mixes off the first page when it is up.
+        Task { @MainActor in
+            for _ in 0..<16 where !feed.hasLoaded { try? await Task.sleep(for: .milliseconds(500)) }
+            loadTopPicks()
         }
-        loadTopPicks()
+        await feed.load(signedIn: account.isSignedIn)
     }
 
     private func loadTopPicks() {
-        topPicks.load(listener: TopPicksModel.listenerKey(account.session), shelves: shelves,
+        topPicks.load(listener: TopPicksModel.listenerKey(account.session), shelves: feed.shelves,
                       local: TopPicksModel.localTaste(library))
     }
 }

@@ -236,7 +236,57 @@ final class InnerTube: @unchecked Sendable {
     // MARK: Public API
 
     func home() async throws -> [HomeShelf] {
-        Parser.homeShelves(try await browse("FEmusic_home"))
+        try await homeFeed().shelves
+    }
+
+    // MARK: Home (YtMusicRepository.home and friends)
+
+    /// The browses that add shelves to Home, each shown as soon as it lands.
+    static let homeSupplementBrowseIds = ["FEmusic_new_releases", "FEmusic_explore"]
+    /// The lead shelf's title; drawn as rows and localised as "Récents".
+    static let recentsTitle = "Recents"
+    private static let recentsLimit = 20
+
+    /// The personalised feed and its own continuation, which signed in keeps
+    /// paging into more shelves as the page scrolls.
+    func homeFeed() async throws -> HomeFeed {
+        let json = try await browse("FEmusic_home")
+        return HomeFeed(shelves: Parser.homeShelves(json), continuation: Parser.continuationToken(json))
+    }
+
+    /// The next page of Home.
+    func moreHome(_ token: String) async throws -> HomeFeed {
+        let json = try await post(
+            "browse",
+            query: [("ctoken", token), ("continuation", token), ("type", "next")],
+            extra: ["continuation": token]
+        )
+        return HomeFeed(shelves: Parser.homeShelves(json), continuation: Parser.continuationToken(json))
+    }
+
+    /// The shelves of one supplementary browse.
+    func homeSupplement(_ browseId: String) async throws -> [HomeShelf] {
+        Parser.homeShelves(try await browse(browseId))
+    }
+
+    /// The lead shelf: the account's history, newest first, twenty tracks.
+    /// YouTube's own "Listen again" ranks by how often, so it lags a change of
+    /// mood; the history reflects a play at once. Nil signed out.
+    func homeRecentlyPlayed() async throws -> HomeShelf? {
+        guard session != nil else { return nil }
+        let songs = (try? await recentHistory()) ?? []
+        var seen = Set<String>()
+        let recent = songs.filter { seen.insert($0.videoId).inserted }.prefix(Self.recentsLimit)
+        guard !recent.isEmpty else { return nil }
+        return HomeShelf(
+            title: Self.recentsTitle,
+            strapline: nil,
+            items: recent.map {
+                ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailURL: $0.thumbnailURL,
+                          videoId: $0.videoId, browseId: nil, isVideo: $0.isVideo)
+            },
+            isList: true
+        )
     }
 
     func explore() async throws -> [HomeShelf] {

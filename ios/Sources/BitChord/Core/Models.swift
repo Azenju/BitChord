@@ -102,6 +102,31 @@ struct MoodSection: Identifiable {
     var items: [MoodItem]
 }
 
+/// A page of the Home feed and the token for the next one, nil once exhausted (HomeFeed).
+struct HomeFeed {
+    var shelves: [HomeShelf]
+    var continuation: String?
+}
+
+extension Array where Element == HomeShelf {
+    /// These shelves without the ones that mostly repeat a shelf already shown
+    /// (or one kept earlier in this list): 60% of the smaller one's pages in
+    /// common (withoutRepeatsOf in Models.kt).
+    func withoutRepeats(of existing: [HomeShelf]) -> [HomeShelf] {
+        func keys(_ shelf: HomeShelf) -> Set<String> { Set(shelf.items.compactMap(\.browseId)) }
+        var shown = existing
+        return filter { shelf in
+            let own = keys(shelf)
+            let repeated = !own.isEmpty && shown.contains { other in
+                let shared = keys(other).intersection(own).count
+                return shared > 0 && Double(shared) >= 0.6 * Double(Swift.min(shelf.items.count, other.items.count))
+            }
+            if !repeated { shown.append(shelf) }
+            return !repeated
+        }
+    }
+}
+
 /// Where a tap on a card or mood leads.
 struct BrowseRoute: Hashable {
     var browseId: String
