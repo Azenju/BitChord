@@ -40,18 +40,18 @@ class ServerClock(
      * has `System.nanoTime`. Both are monotonic, which is the whole requirement — see the note on
      * the wall clock above.
      */
-    private val localNowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val localNowMs: () -> Long = ::monotonicNowMs,
 ) {
 
     private data class Sample(val offsetMs: Long, val roundTripMs: Long, val takenAtMs: Long)
 
     private val samples = ArrayDeque<Sample>()
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var offsetMs: Long? = null
         private set
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var roundTripMs: Long = 0
         private set
 

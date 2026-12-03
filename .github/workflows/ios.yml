@@ -1,0 +1,100 @@
+name: iOS
+
+# Builds an unsigned .ipa on a macOS runner. Sideload it with SideStore,
+# AltStore or Sideloadly, which sign it with your own Apple ID.
+on:
+  push:
+    branches: [main, 'claude/**', 'ios/**']
+    paths:
+      - 'shared/**'
+      - 'sharedUi/**'
+      - 'iosKit/**'
+      - 'iosApp/**'
+      - '*.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'shared/**'
+      - 'sharedUi/**'
+      - 'iosKit/**'
+      - 'iosApp/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Unsigned .ipa
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      # settings.gradle.kts includes the Android apps whenever an SDK is
+      # present, and the runner image ships one. Point it nowhere so only the
+      # multiplatform modules configure.
+      ANDROID_HOME: /nonexistent
+      ANDROID_SDK_ROOT: /nonexistent
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('build.gradle.kts') }}
+
+      - run: chmod +x gradlew
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      # Compiles the Kotlin side on its own first, so a Kotlin error shows up
+      # here with its full message rather than inside the Xcode log.
+      - name: Compile Kotlin for iOS
+        run: ./gradlew :iosKit:compileKotlinIosArm64 --stacktrace
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          cd iosApp && xcodegen generate
+
+      - name: Build the app (unsigned)
+        run: |
+          cd iosApp
+          xcodebuild \
+            -project BitChord.xcodeproj \
+            -scheme BitChord \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the .ipa
+        run: |
+          cd iosApp
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/BitChord.app Payload/
+          zip -qry BitChord-unsigned.ipa Payload
+          ls -lh BitChord-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-ios-unsigned
+          path: iosApp/BitChord-unsigned.ipa
+          if-no-files-found: error
