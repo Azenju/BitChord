@@ -1,0 +1,202 @@
+import Foundation
+
+enum InnerTubeError: LocalizedError {
+    case http(Int)
+    case malformed
+    case noStream(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .http(let code): "YouTube a répondu \(code)"
+        case .malformed: "Réponse YouTube illisible"
+        case .noStream(let why): "Aucun flux lisible (\(why))"
+        }
+    }
+}
+
+/// The identity a request claims. Values mirror the Android app's
+/// `Innertube.kt` / `PlayerClient.kt`, which keeps them current.
+struct ClientInfo {
+    let name: String
+    let id: String
+    let version: String
+    let userAgent: String
+    var origin: String? = nil
+    var extraContext: [String: Any] = [:]
+
+    static let webUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+
+    static let webRemix = ClientInfo(
+        name: "WEB_REMIX", id: "67", version: "1.20260707.12.00",
+        userAgent: webUserAgent, origin: "https://music.youtube.com"
+    )
+
+    static let ios = ClientInfo(
+        name: "IOS", id: "5", version: "21.26.4",
+        userAgent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        extraContext: [
+            "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+            "osName": "iPhone", "osVersion": "18.3.2.22D82",
+        ]
+    )
+
+    static let androidVR = ClientInfo(
+        name: "ANDROID_VR", id: "28", version: "1.65.10",
+        userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        extraContext: [
+            "deviceMake": "Oculus", "deviceModel": "Quest 3",
+            "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
+        ]
+    )
+}
+
+/// Anonymous YouTube Music client (no account yet).
+final class InnerTube: @unchecked Sendable {
+    static let shared = InnerTube()
+
+    private let musicHost = "https://music.youtube.com"
+    private let youtubeHost = "https://www.youtube.com"
+    private let lock = NSLock()
+    private var _visitorData: String?
+
+    private var visitorData: String? {
+        get { lock.lock(); defer { lock.unlock() }; return _visitorData }
+        set { lock.lock(); _visitorData = newValue; lock.unlock() }
+    }
+
+    private var hl: String { Locale.current.language.languageCode?.identifier ?? "en" }
+    private var gl: String { Locale.current.region?.identifier ?? "US" }
+
+    // MARK: Public API
+
+    func home() async throws -> [HomeShelf] {
+        Parser.homeShelves(try await browse("FEmusic_home"))
+    }
+
+    func explore() async throws -> [HomeShelf] {
+        Parser.homeShelves(try await browse("FEmusic_explore"))
+    }
+
+    func moods() async throws -> [MoodSection] {
+        Parser.moods(try await browse("FEmusic_moods_and_genres"))
+    }
+
+    func page(_ route: BrowseRoute) async throws -> BrowsePage {
+        Parser.page(try await browse(route.browseId, params: route.params), fallbackTitle: route.title)
+    }
+
+    func searchSongs(_ query: String) async throws -> [Song] {
+        let json = try await search(query, filter: .songs)
+        return Parser.songs(json)
+    }
+
+    func searchItems(_ query: String, filter: SearchFilter) async throws -> [ShelfItem] {
+        Parser.browseItems(try await search(query, filter: filter))
+    }
+
+    func suggestions(_ input: String) async throws -> [String] {
+        let json = try await post("music/get_search_suggestions", extra: ["input": input])
+        return JSONWalk.collect(json, "searchSuggestionRenderer").map { $0.o("suggestion")?.runsText ?? "" }
+            .filter { !$0.isEmpty }
+    }
+
+    /// The radio YouTube Music builds from a song ("RDAMVM" + id).
+    func radio(videoId: String) async throws -> [Song] {
+        let json = try await post("next", extra: [
+            "videoId": videoId,
+            "playlistId": "RDAMVM\(videoId)",
+            "isAudioOnly": true,
+            "enablePersistentPlaylistPanel": true,
+        ])
+        return Parser.watchQueue(json)
+    }
+
+    func player(videoId: String, client: ClientInfo) async throws -> JSON {
+        if visitorData == nil { await ensureVisitorData() }
+        return try await post("player", client: client, host: youtubeHost, extra: [
+            "videoId": videoId,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        ])
+    }
+
+    // MARK: Plumbing
+
+    private func browse(_ browseId: String, params: String? = nil) async throws -> JSON {
+        var extra: [String: Any] = ["browseId": browseId]
+        if let params { extra["params"] = params }
+        return try await post("browse", extra: extra)
+    }
+
+    private func search(_ query: String, filter: SearchFilter) async throws -> JSON {
+        try await post("search", extra: ["query": query, "params": filter.params])
+    }
+
+    /// A visitor id, as the web player gets one before anything else. Some
+    /// player clients answer "sign in to confirm you're not a bot" without it.
+    private func ensureVisitorData() async {
+        var request = URLRequest(url: URL(string: "\(youtubeHost)/sw.js_data")!)
+        request.setValue(ClientInfo.webUserAgent, forHTTPHeaderField: "User-Agent")
+        guard let result = try? await URLSession.shared.data(for: request),
+              let body = String(data: result.0, encoding: .utf8),
+              let range = body.range(of: #"Cg[A-Za-z0-9_%-]{40,}"#, options: .regularExpression)
+        else { return }
+        visitorData = String(body[range])
+    }
+
+    private func post(
+        _ endpoint: String,
+        client: ClientInfo = .webRemix,
+        host: String? = nil,
+        extra: [String: Any]
+    ) async throws -> JSON {
+        var components = URLComponents(string: "\(host ?? musicHost)/youtubei/v1/\(endpoint)")!
+        components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(client.id, forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(client.version, forHTTPHeaderField: "X-YouTube-Client-Version")
+        request.setValue(Locale.preferredLanguages.first ?? "en", forHTTPHeaderField: "Accept-Language")
+        if let origin = client.origin {
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue(origin, forHTTPHeaderField: "X-Origin")
+            request.setValue("\(origin)/", forHTTPHeaderField: "Referer")
+        }
+        let visitor = visitorData
+        if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
+
+        var clientContext: [String: Any] = [
+            "clientName": client.name,
+            "clientVersion": client.version,
+            "hl": hl,
+            "gl": gl,
+        ]
+        clientContext.merge(client.extraContext) { _, new in new }
+        if let visitor { clientContext["visitorData"] = visitor }
+
+        var body: [String: Any] = [
+            "context": [
+                "client": clientContext,
+                "user": ["lockedSafetyMode": false],
+                "request": ["useSsl": true],
+            ] as [String: Any],
+        ]
+        body.merge(extra) { _, new in new }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw InnerTubeError.http(status) }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? JSON else {
+            throw InnerTubeError.malformed
+        }
+        if visitorData == nil, let fresh = json.o("responseContext")?.s("visitorData") {
+            visitorData = fresh
+        }
+        return json
+    }
+}

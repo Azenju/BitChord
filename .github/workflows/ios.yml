@@ -1,0 +1,59 @@
+name: iOS
+
+# Builds the SwiftUI app in ios/ into an unsigned .ipa, with xtool — the same
+# tool that builds it on Linux. Sideload the .ipa with SideStore, AltStore or
+# Sideloadly, which sign it with your own Apple ID.
+on:
+  push:
+    branches: [main, 'claude/**', 'ios/**']
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Unsigned .ipa
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install xtool
+        run: |
+          brew install xtool-org/tap/xtool
+          xtool --help | head -5
+
+      - name: Build
+        run: xtool dev build --ipa --configuration release
+
+      - name: Collect the .ipa
+        run: |
+          ipa=$(find . -name '*.ipa' -not -path './.build/*' | head -1)
+          if [ -z "$ipa" ]; then ipa=$(find . -name '*.ipa' | head -1); fi
+          test -n "$ipa"
+          mkdir -p ../dist
+          cp "$ipa" ../dist/BitChord-unsigned.ipa
+          ls -lh ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-ios-unsigned
+          path: dist/BitChord-unsigned.ipa
+          if-no-files-found: error

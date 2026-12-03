@@ -1,0 +1,291 @@
+import Foundation
+
+/// Reads YouTube Music's renderers into the app's models. Ported from the
+/// Android app's `InnertubeParser.kt`, keeping only what the iOS screens use so far.
+enum Parser {
+    // MARK: Small helpers
+
+    private static let durationPattern = #"^\d{1,2}(:\d{2}){1,2}$"#
+    private static let typeWords: Set<String> = [
+        "song", "video", "episode", "album", "single", "ep", "playlist", "artist",
+        "titre", "chanson", "vidéo", "épisode", "artiste",
+    ]
+    private static let tallyWords = ["views", "plays", "vues", "lectures", "écoutes"]
+
+    static func isDuration(_ text: String) -> Bool {
+        text.range(of: durationPattern, options: .regularExpression) != nil
+    }
+
+    private static func isTally(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return tallyWords.contains { lower.contains($0) }
+    }
+
+    /// The largest thumbnail, asked of Google's image server at a useful size.
+    static func bestThumbnail(_ thumbnails: [JSON], size: Int = 544) -> URL? {
+        guard var url = thumbnails.last?.s("url") else { return nil }
+        if url.hasPrefix("//") { url = "https:" + url }
+        if url.contains("googleusercontent.com") || url.contains("ggpht.com"),
+           let range = url.range(of: #"=w\d+-h\d+"#, options: .regularExpression) {
+            url.replaceSubrange(range, with: "=w\(size)-h\(size)")
+        }
+        return URL(string: url)
+    }
+
+    private static func thumbnails(of renderer: JSON) -> [JSON] {
+        renderer.o("thumbnail")?.o("musicThumbnailRenderer")?.o("thumbnail")?.a("thumbnails")
+            ?? renderer.o("thumbnailRenderer")?.o("musicThumbnailRenderer")?.o("thumbnail")?.a("thumbnails")
+            ?? []
+    }
+
+    private static func flexColumns(_ renderer: JSON) -> [JSON] {
+        renderer.a("flexColumns").map { $0.o("musicResponsiveListItemFlexColumnRenderer")?.o("text") ?? [:] }
+    }
+
+    // MARK: Songs
+
+    /// One `musicResponsiveListItemRenderer` row as a playable song.
+    static func song(from renderer: JSON, fallbackArtist: String? = nil, fallbackThumbnail: URL? = nil) -> Song? {
+        let videoId = renderer.o("playlistItemData")?.s("videoId")
+            ?? renderer.o("overlay")?.o("musicItemThumbnailOverlayRenderer")?.o("content")?
+            .o("musicPlayButtonRenderer")?.o("playNavigationEndpoint")?.o("watchEndpoint")?.s("videoId")
+        guard let videoId else { return nil }
+
+        let columns = flexColumns(renderer)
+        guard let title = columns.first?.runsText, !title.isEmpty else { return nil }
+
+        let subtitleRuns = columns.count > 1 ? columns[1].a("runs") : []
+        let parts = subtitleRuns.compactMap { $0.s("text") }.joined()
+            .components(separatedBy: " • ")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        let allRuns = columns.flatMap { $0.a("runs") }
+        let linkedArtists = subtitleRuns.filter { run in
+            guard let id = run.browseId else { return false }
+            return id.hasPrefix("UC") || id.hasPrefix("FEmusic_library_privately_owned_artist")
+        }.compactMap { $0.s("text") }
+        let album = allRuns.first { $0.browseId?.hasPrefix("MPRE") == true }?.s("text")
+
+        let fixedDuration = renderer.a("fixedColumns").lazy
+            .compactMap { $0.o("musicResponsiveListItemFixedColumnRenderer")?.o("text")?.runsText }
+            .first(where: isDuration)
+        let duration = parts.last(where: isDuration) ?? fixedDuration
+
+        let rowType = parts.first { typeWords.contains($0.lowercased()) }?.lowercased()
+        let plainArtist = parts.first {
+            !isDuration($0) && !typeWords.contains($0.lowercased()) && !isTally($0)
+        }
+        let artist = linkedArtists.isEmpty
+            ? (plainArtist ?? fallbackArtist ?? "Artiste inconnu")
+            : linkedArtists.joined(separator: ", ")
+
+        let thumbs = thumbnails(of: renderer)
+        let isWide: Bool = {
+            guard let last = thumbs.last, let w = last.int("width"), let h = last.int("height"), h > 0 else { return false }
+            return w != h
+        }()
+
+        return Song(
+            videoId: videoId,
+            title: title,
+            artist: artist,
+            album: album,
+            thumbnailURL: bestThumbnail(thumbs) ?? fallbackThumbnail,
+            durationText: duration,
+            isVideo: rowType == "video" || rowType == "vidéo" || isWide
+        )
+    }
+
+    /// Every song row in a response (search results, album and playlist pages).
+    static func songs(_ root: Any, fallbackArtist: String? = nil, fallbackThumbnail: URL? = nil) -> [Song] {
+        var seen = Set<String>()
+        return JSONWalk.collect(root, "musicResponsiveListItemRenderer")
+            .compactMap { song(from: $0, fallbackArtist: fallbackArtist, fallbackThumbnail: fallbackThumbnail) }
+            .filter { seen.insert($0.videoId).inserted }
+    }
+
+    // MARK: Cards
+
+    static func twoRowItem(_ renderer: JSON?) -> ShelfItem? {
+        guard let renderer else { return nil }
+        let title = renderer.o("title")?.runsText ?? ""
+        guard !title.isEmpty else { return nil }
+        let endpoint = renderer.o("navigationEndpoint")
+        let browseId = endpoint?.o("browseEndpoint")?.s("browseId")
+        let videoId = endpoint?.o("watchEndpoint")?.s("videoId")
+            ?? (browseId?.hasPrefix("MPED") == true ? String(browseId!.dropFirst(4)) : nil)
+        let resolvedBrowseId = browseId?.hasPrefix("MPED") == true ? nil : browseId
+        guard videoId != nil || resolvedBrowseId != nil else { return nil }
+        return ShelfItem(
+            title: title,
+            subtitle: renderer.o("subtitle")?.runsText ?? "",
+            thumbnailURL: bestThumbnail(thumbnails(of: renderer)),
+            videoId: videoId,
+            browseId: resolvedBrowseId
+        )
+    }
+
+    /// A list row that opens a page (artist, album, playlist search results).
+    static func browseItem(_ renderer: JSON?) -> ShelfItem? {
+        guard let renderer, let browseId = renderer.browseId else { return nil }
+        let columns = flexColumns(renderer)
+        guard let title = columns.first?.runsText, !title.isEmpty else { return nil }
+        return ShelfItem(
+            title: title,
+            subtitle: columns.count > 1 ? columns[1].runsText : "",
+            thumbnailURL: bestThumbnail(thumbnails(of: renderer)),
+            videoId: nil,
+            browseId: browseId
+        )
+    }
+
+    static func browseItems(_ root: Any) -> [ShelfItem] {
+        JSONWalk.collect(root, "musicResponsiveListItemRenderer").compactMap(browseItem)
+    }
+
+    // MARK: Shelves
+
+    private static func carousel(_ carousel: JSON) -> HomeShelf? {
+        let header = carousel.o("header")?.o("musicCarouselShelfBasicHeaderRenderer")
+        let title = header?.o("title")?.runsText ?? ""
+        let strapline = header?.o("strapline")?.runsText
+        let contents = carousel.a("contents")
+        let items: [ShelfItem] = contents.compactMap { item in
+            if let card = twoRowItem(item.o("musicTwoRowItemRenderer")) { return card }
+            guard let row = item.o("musicResponsiveListItemRenderer") else { return nil }
+            if let track = Parser.song(from: row) {
+                return ShelfItem(title: track.title, subtitle: track.artist, thumbnailURL: track.thumbnailURL,
+                                 videoId: track.videoId, browseId: nil)
+            }
+            return browseItem(row)
+        }
+        guard !items.isEmpty else { return nil }
+        let isList = contents.first?.o("musicResponsiveListItemRenderer") != nil
+        return HomeShelf(title: title.isEmpty ? "Pour vous" : title, strapline: strapline, items: items, isList: isList)
+    }
+
+    private static func plainShelf(_ shelf: JSON) -> HomeShelf? {
+        let items: [ShelfItem] = shelf.a("contents").compactMap {
+            guard let row = $0.o("musicResponsiveListItemRenderer") else { return nil }
+            if let track = Parser.song(from: row) {
+                return ShelfItem(title: track.title, subtitle: track.artist, thumbnailURL: track.thumbnailURL,
+                                 videoId: track.videoId, browseId: nil)
+            }
+            return browseItem(row)
+        }
+        guard !items.isEmpty else { return nil }
+        let title = shelf.o("title")?.runsText ?? ""
+        return HomeShelf(title: title.isEmpty ? "Pour vous" : title, strapline: nil, items: items, isList: true)
+    }
+
+    private static func gridShelf(_ grid: JSON) -> HomeShelf? {
+        let items = grid.a("items").compactMap { twoRowItem($0.o("musicTwoRowItemRenderer")) }
+        guard !items.isEmpty else { return nil }
+        let title = grid.o("header")?.o("gridHeaderRenderer")?.o("title")?.runsText ?? ""
+        return HomeShelf(title: title, strapline: nil, items: items, isList: false)
+    }
+
+    static func homeShelves(_ root: JSON) -> [HomeShelf] {
+        JSONWalk.collectAny(root, ["musicCarouselShelfRenderer", "musicShelfRenderer", "gridRenderer"])
+            .compactMap { (entry: (String, JSON)) -> HomeShelf? in
+                let (name, renderer) = entry
+                switch name {
+                case "musicCarouselShelfRenderer": return carousel(renderer)
+                case "musicShelfRenderer": return plainShelf(renderer)
+                default: return gridShelf(renderer)
+                }
+            }
+    }
+
+    // MARK: Pages
+
+    private static let headerNames = [
+        "musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer",
+        "musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer",
+    ]
+
+    static func page(_ root: JSON, fallbackTitle: String) -> BrowsePage {
+        var title = fallbackTitle
+        var subtitle = ""
+        var strapline: String?
+        var thumbnail: URL?
+        for name in headerNames {
+            guard let header = JSONWalk.collect(root, name).first else { continue }
+            let headerTitle = header.o("title")?.runsText ?? ""
+            guard !headerTitle.isEmpty else { continue }
+            title = headerTitle
+            strapline = header.o("straplineTextOne")?.runsText
+            let pieces = [strapline, header.o("subtitle")?.runsText, header.o("secondSubtitle")?.runsText]
+                .compactMap { $0 }.filter { !$0.isEmpty }
+            subtitle = pieces.joined(separator: " • ")
+            let thumbs = JSONWalk.collect(header, "musicThumbnailRenderer").first?.o("thumbnail")?.a("thumbnails")
+                ?? header.o("thumbnail")?.o("croppedSquareThumbnailRenderer")?.o("thumbnail")?.a("thumbnails")
+                ?? []
+            thumbnail = bestThumbnail(thumbs, size: 800)
+            break
+        }
+
+        // Songs come from the page's track lists, not from inside its carousels.
+        let lists = JSONWalk.collectAny(root, ["musicShelfRenderer", "musicPlaylistShelfRenderer"])
+        var seen = Set<String>()
+        let pageSongs: [Song] = lists.flatMap { (entry: (String, JSON)) -> [Song] in
+            Parser.songs(entry.1, fallbackArtist: strapline, fallbackThumbnail: thumbnail)
+        }.filter { seen.insert($0.videoId).inserted }
+
+        let shelves = JSONWalk.collectAny(root, ["musicCarouselShelfRenderer", "gridRenderer"])
+            .compactMap { (entry: (String, JSON)) -> HomeShelf? in
+                entry.0 == "gridRenderer" ? gridShelf(entry.1) : carousel(entry.1)
+            }
+
+        return BrowsePage(title: title, subtitle: subtitle, thumbnailURL: thumbnail, songs: pageSongs, shelves: shelves)
+    }
+
+    // MARK: Moods & genres
+
+    static func moods(_ root: JSON) -> [MoodSection] {
+        JSONWalk.collect(root, "gridRenderer").compactMap { grid in
+            let title = grid.o("header")?.o("gridHeaderRenderer")?.o("title")?.runsText ?? ""
+            let items: [MoodItem] = grid.a("items").compactMap { item in
+                guard let button = item.o("musicNavigationButtonRenderer") else { return nil }
+                let endpoint = button.o("clickCommand")?.o("browseEndpoint")
+                    ?? button.o("navigationEndpoint")?.o("browseEndpoint")
+                guard let browseId = endpoint?.s("browseId") else { return nil }
+                let stripe = (button.o("solid")?["leftStripeColor"] as? NSNumber)?.uint32Value
+                return MoodItem(
+                    title: button.o("buttonText")?.runsText ?? "",
+                    browseId: browseId,
+                    params: endpoint?.s("params"),
+                    color: stripe
+                )
+            }
+            return items.isEmpty ? nil : MoodSection(title: title, items: items)
+        }
+    }
+
+    // MARK: Watch queue (radio)
+
+    static func watchQueue(_ root: JSON) -> [Song] {
+        var seen = Set<String>()
+        // "counterpart" holds the video twin of each audio track; skip it.
+        return JSONWalk.collect(root, "playlistPanelVideoRenderer", skipping: ["counterpart"])
+            .compactMap { renderer -> Song? in
+                guard let videoId = renderer.s("videoId"),
+                      let title = renderer.o("title")?.runsText, !title.isEmpty else { return nil }
+                let byline = renderer.o("longBylineText")?.a("runs") ?? []
+                let linked = byline.filter { $0.browseId?.hasPrefix("UC") == true }.compactMap { $0.s("text") }
+                let plain = byline.compactMap { $0.s("text") }.joined()
+                    .components(separatedBy: " • ").first?.trimmingCharacters(in: .whitespaces)
+                let album = byline.first { $0.browseId?.hasPrefix("MPRE") == true }?.s("text")
+                return Song(
+                    videoId: videoId,
+                    title: title,
+                    artist: linked.isEmpty ? (plain ?? "Artiste inconnu") : linked.joined(separator: ", "),
+                    album: album,
+                    thumbnailURL: bestThumbnail(renderer.o("thumbnail")?.a("thumbnails") ?? []),
+                    durationText: renderer.o("lengthText")?.runsText
+                )
+            }
+            .filter { seen.insert($0.videoId).inserted }
+    }
+}
