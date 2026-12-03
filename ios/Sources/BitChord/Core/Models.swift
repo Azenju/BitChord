@@ -52,6 +52,12 @@ struct BrowsePage {
     var thumbnailURL: URL?
     var songs: [Song]
     var shelves: [HomeShelf]
+    /// Who made it (an album's artist, a playlist's author), when the header says.
+    var credit: String? = nil
+    /// "Album • 2024", "12 titres • 45 minutes".
+    var meta: String = ""
+    /// The header's description, for an About section.
+    var about: String? = nil
 }
 
 struct MoodItem: Identifiable, Hashable {

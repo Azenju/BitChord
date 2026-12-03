@@ -4,7 +4,7 @@ enum Theme {
     /// The Android app's AccentRed (#FA2D48).
     static let accent = Color(red: 250 / 255, green: 45 / 255, blue: 72 / 255)
     static let placeholder = Color(white: 0.5, opacity: 0.18)
-    static let gutter: CGFloat = 20
+    static let gutter: CGFloat = 16
 }
 
 func formatTime(_ seconds: Double) -> String {

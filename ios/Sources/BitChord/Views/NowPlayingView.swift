@@ -1,7 +1,12 @@
 import AVKit
+import MediaPlayer
 import UIKit
 import SwiftUI
 
+/// The full player (NowPlayingScreen.kt, PlayerControls.kt): the artwork full
+/// bleed at the top dissolving into its own colours, glass discs for ☆ and ⋯,
+/// a thin scrubber, large transport glyphs, volume, and the lyrics · shuffle /
+/// repeat / ∞ · queue row.
 struct NowPlayingView: View {
     enum Panel { case artwork, lyrics, queue }
 
@@ -9,191 +14,369 @@ struct NowPlayingView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var panel: Panel = .artwork
+    @State private var palette = ArtPalette.fallback
 
     var body: some View {
-        ZStack {
-            Backdrop(url: player.current?.thumbnailURL)
-            VStack(spacing: 0) {
-                Capsule()
-                    .fill(.white.opacity(0.4))
-                    .frame(width: 40, height: 5)
-                    .padding(.top, 10)
-                    .padding(.bottom, 16)
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack(alignment: .top) {
+                PlayerBackdrop(image: player.artworkImage, palette: palette)
 
-                Group {
-                    switch panel {
-                    case .artwork: artwork
-                    case .lyrics: LyricsPanel()
-                    case .queue: QueuePanel()
+                // The sleeve, edge to edge, fading out into the page.
+                HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
+                    .frame(width: width, height: width)
+                    .opacity(panel == .artwork ? 1 : 0)
+                    .scaleEffect(panel == .artwork ? 1 : 1.08, anchor: .top)
+                    .animation(.easeInOut(duration: 0.35), value: panel)
+                    .ignoresSafeArea(edges: .top)
+
+                VStack(spacing: 0) {
+                    header
+                    Group {
+                        switch panel {
+                        case .artwork:
+                            Spacer(minLength: 0)
+                        case .lyrics:
+                            compactTitle.padding(.horizontal, 24).padding(.top, 6)
+                            LyricsPanel().padding(.horizontal, 24)
+                        case .queue:
+                            compactTitle.padding(.horizontal, 24).padding(.top, 6)
+                            QueuePanel().padding(.horizontal, 12)
+                        }
                     }
+                    .frame(maxHeight: .infinity)
+                    controls.padding(.horizontal, 24)
                 }
-                .frame(maxHeight: .infinity)
-                .animation(.spring(duration: 0.4), value: panel)
-
-                if panel != .artwork { compactTitle.padding(.bottom, 8) }
-                if panel == .artwork { titleRow.padding(.bottom, 18) }
-                Scrubber(position: player.position, duration: player.duration) { player.seek(to: $0) }
-                transport.padding(.vertical, 22)
-                bottomBar.padding(.bottom, 12)
+                .padding(.bottom, max(geo.safeAreaInsets.bottom, 12))
             }
-            .padding(.horizontal, 28)
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .task(id: player.current?.videoId) {
+            if let image = player.artworkImage { palette = ArtPalette.from(image) }
+        }
+        .onChange(of: player.artworkImage) { _, image in
+            guard let image else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { palette = ArtPalette.from(image) }
+        }
     }
 
-    private var artwork: some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            Artwork(url: player.current?.thumbnailURL, cornerRadius: 12)
-                .frame(width: side, height: side)
-                .scaleEffect(player.isPlaying ? 1 : 0.82)
-                .shadow(color: .black.opacity(player.isPlaying ? 0.45 : 0.25), radius: player.isPlaying ? 30 : 14, y: 12)
-                .animation(.spring(duration: 0.5, bounce: 0.3), value: player.isPlaying)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // MARK: Header
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            Capsule()
+                .fill(.white.opacity(0.45))
+                .frame(width: 38, height: 5)
+                .padding(.top, 8)
+            if let from = player.playingFrom, panel == .artwork {
+                Text("Lecture depuis \(from)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .padding(.horizontal, 40)
+                    .shadow(color: .black.opacity(0.35), radius: 6)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { dismiss() }
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            if panel == .artwork {
+                titleRow.padding(.bottom, 10)
+                lyricPreview.padding(.bottom, 8)
+            }
+            Scrubber(position: player.position, duration: player.duration, label: qualityLabel) { player.seek(to: $0) }
+            transport.padding(.vertical, 18)
+            VolumeSlider().frame(height: 32).padding(.bottom, 14)
+            actionRow
         }
     }
 
     private var titleRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(player.current?.title ?? "")
-                    .font(.title3.bold())
+                    .font(.system(size: 22, weight: .bold))
                     .lineLimit(1)
                 Text(player.current?.artist ?? "")
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .font(.system(size: 20))
+                    .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
-                if let label = player.streamLabel {
-                    Text(label)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.white.opacity(0.12), in: Capsule())
-                        .lineLimit(1)
-                        .padding(.top, 4)
-                }
             }
             Spacer(minLength: 0)
-            likeButton
-            if let song = player.current { SongMenu(song: song).foregroundStyle(.white) }
+            if let song = player.current {
+                let liked = library.isLiked(song)
+                GlassCircleButton(systemImage: liked ? "star.fill" : "star", size: 34, glyph: 16, active: liked) {
+                    library.toggleLike(song)
+                }
+                Menu {
+                    SongMenuItems(song: song)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .bold))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .glass(Circle(), interactive: true)
+            }
+        }
+    }
+
+    /// The line being sung, under the title; tapping it opens the lyrics.
+    @ViewBuilder private var lyricPreview: some View {
+        let line = player.lyrics.last { $0.time <= player.position + 0.3 }?.text ?? ""
+        if player.lyricsState == .loaded, !line.isEmpty {
+            Button { withAnimation(.spring(duration: 0.4)) { panel = .lyrics } } label: {
+                HStack(spacing: 6) {
+                    Text(line)
+                        .font(.system(size: 16, weight: .semibold))
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).opacity(0.7)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.white.opacity(0.9))
+                .animation(.easeInOut(duration: 0.25), value: line)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Color.clear.frame(height: 4)
         }
     }
 
     private var compactTitle: some View {
         HStack(spacing: 12) {
-            Artwork(url: player.current?.thumbnailURL, cornerRadius: 6).frame(width: 48, height: 48)
+            Artwork(url: player.current?.thumbnailURL, cornerRadius: 8).frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 1) {
-                Text(player.current?.title ?? "").font(.headline).lineLimit(1)
-                Text(player.current?.artist ?? "").font(.subheadline).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                Text(player.current?.title ?? "").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                Text(player.current?.artist ?? "").font(.system(size: 15)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            likeButton
+            if let song = player.current {
+                let liked = library.isLiked(song)
+                GlassCircleButton(systemImage: liked ? "star.fill" : "star", active: liked) { library.toggleLike(song) }
+            }
         }
+        .padding(.bottom, 8)
     }
 
-    private var likeButton: some View {
-        Button {
-            if let song = player.current { library.toggleLike(song) }
-        } label: {
-            let liked = player.current.map { library.isLiked($0) } ?? false
-            Image(systemName: liked ? "heart.fill" : "heart")
-                .font(.title3)
-                .foregroundStyle(liked ? Theme.accent : .white.opacity(0.85))
-                .frame(width: 36, height: 36)
-        }
+    /// "Lossless" on Android; here the codec and the source actually playing.
+    private var qualityLabel: String? {
+        guard let label = player.streamLabel else { return nil }
+        return label.replacingOccurrences(of: #" · itag \d+"#, with: "", options: .regularExpression)
     }
 
     private var transport: some View {
-        HStack {
+        HStack(spacing: 0) {
             Spacer()
-            Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 34)) }
+            Button { player.previous() } label: {
+                Image(systemName: "backward.fill").font(.system(size: 36)).frame(width: 76, height: 76).contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
             Spacer()
             Button { player.togglePlay() } label: {
                 ZStack {
                     if player.isLoading {
                         ProgressView().controlSize(.large).tint(.white)
                     } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 52))
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 54))
+                            .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 64, height: 64)
+                .frame(width: 92, height: 92)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(PressScaleStyle())
             Spacer()
-            Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 34)) }
+            Button { player.next() } label: {
+                Image(systemName: "forward.fill").font(.system(size: 36)).frame(width: 76, height: 76).contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
             Spacer()
         }
-        .buttonStyle(.plain)
+        .frame(height: 76)
     }
 
-    private var bottomBar: some View {
+    /// Lyrics · [shuffle | repeat | ∞] · queue, with AirPlay beside the pill.
+    private var actionRow: some View {
         HStack {
             panelButton(.lyrics, icon: "quote.bubble")
             Spacer()
-            AirPlayButton().frame(width: 44, height: 44)
+            HStack(spacing: 0) {
+                pillSegment("shuffle", active: false) { player.shuffleUpNext() }
+                pillDivider
+                pillSegment(player.repeatMode == .one ? "repeat.1" : "repeat", active: player.repeatMode != .off) { player.cycleRepeat() }
+                pillDivider
+                pillSegment("infinity", active: player.autoplay) { player.autoplay.toggle() }
+                pillDivider
+                AirPlayButton().frame(width: 44, height: 40)
+            }
+            .padding(.horizontal, 4)
+            .glassCapsule()
             Spacer()
             panelButton(.queue, icon: "list.bullet")
         }
-        .font(.title3)
-        .padding(.horizontal, 24)
+    }
+
+    private var pillDivider: some View {
+        Rectangle().fill(.white.opacity(0.2)).frame(width: 0.5, height: 18)
+    }
+
+    private func pillSegment(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(active ? Theme.accent : .white.opacity(0.9))
+                .frame(width: 44, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func panelButton(_ target: Panel, icon: String) -> some View {
         Button {
-            panel = panel == target ? .artwork : target
+            withAnimation(.spring(duration: 0.4)) { panel = panel == target ? .artwork : target }
         } label: {
-            Image(systemName: panel == target ? "\(icon).fill" : icon)
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
                 .frame(width: 44, height: 44)
-                .background(panel == target ? Color.white.opacity(0.2) : .clear, in: Circle())
+                .background(panel == target ? Color.white.opacity(0.22) : .clear, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
 }
 
-/// The artwork, blown up and blurred, slowly turning: the Android app's
-/// mesh-gradient backdrop, approximated.
-private struct Backdrop: View {
+/// Glyphs that dip when pressed, as the Android transport does.
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(.spring(duration: 0.25), value: configuration.isPressed)
+    }
+}
+
+/// YouTube Music artwork asked for at a size fit for a full-width hero.
+func largeArtwork(_ url: URL) -> URL {
+    let text = url.absoluteString
+    guard let range = text.range(of: #"=w\d+-h\d+"#, options: .regularExpression) else { return url }
+    return URL(string: text.replacingCharacters(in: range, with: "=w1200-h1200")) ?? url
+}
+
+/// The sleeve at full width, its lower part dissolving (artworkBottomFade).
+private struct HeroArtwork: View {
     let url: URL?
-    @State private var turning = false
+    let image: UIImage?
 
     var body: some View {
-        GeometryReader { geo in
-            let side = max(geo.size.width, geo.size.height) * 1.6
-            AsyncImage(url: url) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Color(white: 0.12)
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
             }
-            .frame(width: side, height: side)
-            .rotationEffect(.degrees(turning ? 360 : 0))
-            .blur(radius: 70)
-            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+                if case .success(let hd) = phase { hd.resizable().scaledToFill() } else { Color.clear }
+            }
         }
-        .overlay(Color.black.opacity(0.35))
+        .clipped()
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.62),
+                .init(color: .black.opacity(0.55), location: 0.8),
+                .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        )
+    }
+}
+
+/// The page under the sleeve: its colours, blurred and drifting
+/// (PlayerMeshBackdrop), darkened so white text always reads.
+private struct PlayerBackdrop: View {
+    let image: UIImage?
+    let palette: ArtPalette
+
+    var body: some View {
+        ZStack {
+            palette.base
+            if let image {
+                TimelineView(.animation(minimumInterval: 1 / 20)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    GeometryReader { geo in
+                        let side = max(geo.size.width, geo.size.height) * 1.5
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: side, height: side)
+                            .rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 120) * 3))
+                            .blur(radius: 80)
+                            .position(x: geo.size.width / 2 + 30 * sin(t / 9), y: geo.size.height * 0.62)
+                            .opacity(0.75)
+                    }
+                }
+            }
+            LinearGradient(colors: [.black.opacity(0.0), palette.base.opacity(0.35), .black.opacity(0.45)],
+                           startPoint: .top, endPoint: .bottom)
+        }
         .ignoresSafeArea()
-        .onAppear {
-            withAnimation(.linear(duration: 90).repeatForever(autoreverses: false)) { turning = true }
+    }
+}
+
+/// The system volume, as a thin white slider between two speaker glyphs.
+private struct VolumeSlider: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill").font(.system(size: 12)).opacity(0.65)
+            SystemVolumeView().frame(height: 22)
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: 12)).opacity(0.65)
         }
     }
 }
 
+private struct SystemVolumeView: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = .white
+        view.setVolumeThumbImage(Self.thumb, for: .normal)
+        return view
+    }
+
+    func updateUIView(_ view: MPVolumeView, context: Context) {}
+
+    /// A small round thumb, as the Android player's thin slider has.
+    private static let thumb: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14)).image { _ in
+        UIColor.white.setFill()
+        UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 12, height: 12)).fill()
+    }
+}
+
+/// The thin progress bar (ThinSlider.kt): grows while held, times under it,
+/// and the playing quality between them.
 struct Scrubber: View {
     let position: Double
     let duration: Double
+    var label: String? = nil
     let onSeek: (Double) -> Void
     @State private var dragValue: Double?
 
     var body: some View {
         let value = dragValue ?? position
         let fraction = duration > 0 ? min(max(value / duration, 0), 1) : 0
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.25))
-                    Capsule().fill(.white.opacity(dragValue == nil ? 0.75 : 1))
+                    Capsule().fill(.white.opacity(0.22))
+                    Capsule().fill(.white.opacity(dragValue == nil ? 0.7 : 1))
                         .frame(width: geo.size.width * fraction)
                 }
-                .frame(height: dragValue == nil ? 7 : 12)
+                .frame(height: dragValue == nil ? 6 : 11)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(
@@ -209,14 +392,23 @@ struct Scrubber: View {
                 )
                 .animation(.spring(duration: 0.25), value: dragValue == nil)
             }
-            .frame(height: 24)
-            HStack {
-                Text(formatTime(value))
-                Spacer()
-                Text("-" + formatTime(max(duration - value, 0)))
+            .frame(height: 22)
+            ZStack {
+                HStack {
+                    Text(formatTime(value))
+                    Spacer()
+                    Text("-" + formatTime(max(duration - value, 0)))
+                }
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.55))
+                if let label {
+                    Text(label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                        .padding(.horizontal, 60)
+                }
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.6))
         }
     }
 }
@@ -243,9 +435,11 @@ private struct LyricsPanel: View {
                         ForEach(player.lyrics) { line in
                             let active = line.id == activeLine
                             Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.system(size: 30, weight: .bold))
-                                .foregroundStyle(.white.opacity(active ? 1 : 0.35))
-                                .scaleEffect(active ? 1 : 0.96, anchor: .leading)
+                                .font(.system(size: 32, weight: .heavy))
+                                .tracking(-0.6)
+                                .foregroundStyle(.white.opacity(active ? 1 : 0.3))
+                                .blur(radius: active ? 0 : 1.2)
+                                .scaleEffect(active ? 1 : 0.97, anchor: .leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .animation(.spring(duration: 0.5), value: active)
                                 .id(line.id)

@@ -8,21 +8,22 @@ struct ExploreView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 30) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(shelves) { ShelfSection(shelf: $0) }
                 ForEach(moods) { section in
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(section.title).font(.title2.bold()).padding(.horizontal, Theme.gutter)
+                    VStack(alignment: .leading, spacing: 0) {
+                        SectionHeader(title: section.title)
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                             ForEach(section.items) { mood in
                                 NavigationLink(value: BrowseRoute(browseId: mood.browseId, params: mood.params, title: mood.title)) {
-                                    MoodTile(mood: mood)
+                                    GenreTile(mood: mood)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, Theme.gutter)
                     }
+                    .padding(.bottom, 26)
                 }
             }
             .padding(.vertical, 8)
@@ -50,22 +51,22 @@ struct ExploreView: View {
     }
 }
 
-private struct MoodTile: View {
+/// A genre or mood card (MoodGenreCard): its colour, its name, a few lines moving.
+private struct GenreTile: View {
     let mood: MoodItem
 
     var body: some View {
         let tint = mood.color.map { Color(argb: $0) } ?? Theme.accent
-        HStack(spacing: 0) {
-            Rectangle().fill(tint).frame(width: 6)
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
             Text(mood.title)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-                .padding(.horizontal, 12)
-            Spacer(minLength: 0)
+                .padding(12)
         }
-        .frame(height: 56)
-        .background(tint.opacity(0.18))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(height: 92)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

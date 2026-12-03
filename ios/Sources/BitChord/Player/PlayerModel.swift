@@ -23,6 +23,10 @@ final class PlayerModel: ObservableObject {
     @Published var repeatMode: RepeatMode = .off
     /// Where the current track comes from and in what quality.
     @Published private(set) var streamLabel: String?
+    /// "Playing from …" over the player: the page, station or search it started from.
+    @Published var playingFrom: String?
+    /// Android's ∞: keep playing similar songs once the queue runs out.
+    @Published var autoplay = true
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
 
@@ -41,7 +45,8 @@ final class PlayerModel: ObservableObject {
     private var radioTask: Task<Void, Never>?
     private var lyricsTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
-    private var artworkImage: UIImage?
+    /// The current artwork, once loaded (the player takes its colours from it).
+    @Published private(set) var artworkImage: UIImage?
     private var triedClients: Set<String> = []
     private var currentStream: ResolvedStream?
     /// Why each stream that resolved still would not play, for the error message.
@@ -77,21 +82,23 @@ final class PlayerModel: ObservableObject {
 
     // MARK: Queue
 
-    func play(_ songs: [Song], startAt: Int = 0) {
+    func play(_ songs: [Song], startAt: Int = 0, source: String? = nil) {
         guard songs.indices.contains(startAt) else { return }
+        playingFrom = source
         queue = songs
         index = startAt
         loadCurrent()
     }
 
-    func shuffle(_ songs: [Song]) {
-        play(songs.shuffled())
+    func shuffle(_ songs: [Song], source: String? = nil) {
+        play(songs.shuffled(), source: source)
     }
 
     /// Plays one song, then keeps going with YouTube Music's radio for it.
-    func startRadio(from song: Song) {
+    func startRadio(from song: Song, source: String? = nil) {
         radioTask?.cancel()
         radioTask = nil
+        playingFrom = source ?? "Radio · \(song.title)"
         queue = [song]
         index = 0
         loadCurrent()
@@ -146,7 +153,7 @@ final class PlayerModel: ObservableObject {
         } else if repeatMode == .all, !queue.isEmpty {
             index = 0
             loadCurrent()
-        } else if let seed = current {
+        } else if autoplay, let seed = current {
             // End of the queue: extend it with the radio, then move on.
             Task {
                 await extendWithRadio(seed: seed)
@@ -208,7 +215,7 @@ final class PlayerModel: ObservableObject {
         loadArtwork(for: song)
         loadLyrics(for: song)
         resolveAndPlay(song)
-        if index >= queue.count - 2 {
+        if autoplay, index >= queue.count - 2 {
             Task { await extendWithRadio(seed: queue.last ?? song) }
         }
     }

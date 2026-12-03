@@ -61,29 +61,38 @@ struct SongRow: View {
 
 struct SongMenu: View {
     let song: Song
-    @EnvironmentObject private var player: PlayerModel
-    @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
         Menu {
-            Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") }
-            Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward") }
-            Button { player.startRadio(from: song) } label: { Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right") }
-            Divider()
-            Button { library.toggleLike(song) } label: {
-                library.isLiked(song)
-                    ? Label("Retirer des favoris", systemImage: "heart.slash")
-                    : Label("J'aime", systemImage: "heart")
-            }
-            if let url = URL(string: "https://music.youtube.com/watch?v=\(song.videoId)") {
-                ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
-            }
+            SongMenuItems(song: song)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 40)
                 .contentShape(Rectangle())
+        }
+    }
+}
+
+/// The track menu (SongActionsMenu.kt), for every place a song can be held.
+struct SongMenuItems: View {
+    let song: Song
+    @EnvironmentObject private var player: PlayerModel
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") }
+        Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward") }
+        Button { player.startRadio(from: song) } label: { Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right") }
+        Divider()
+        Button { library.toggleLike(song) } label: {
+            library.isLiked(song)
+                ? Label("Retirer des favoris", systemImage: "star.slash")
+                : Label("Ajouter aux favoris", systemImage: "star")
+        }
+        if let url = URL(string: "https://music.youtube.com/watch?v=\(song.videoId)") {
+            ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
         }
     }
 }
@@ -111,20 +120,32 @@ struct ShelfItemButton<Content: View>: View {
     }
 }
 
+/// A square card (ShelfCard in HomeScreen.kt): 150pt, 12pt corners; artists round.
 struct ShelfCard: View {
     let item: ShelfItem
-    var size: CGFloat = 156
+    var size: CGFloat = 150
+    @EnvironmentObject private var player: PlayerModel
 
     var body: some View {
-        VStack(alignment: item.isArtist ? .center : .leading, spacing: 6) {
-            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? size / 2 : 8)
+        VStack(alignment: item.isArtist ? .center : .leading, spacing: 0) {
+            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? size / 2 : 12)
                 .frame(width: size, height: size)
+                .overlay {
+                    if let videoId = item.videoId, player.current?.videoId == videoId {
+                        PlayingBars(playing: player.isPlaying)
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: item.isArtist ? size / 2 : 12, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .padding(.bottom, 10)
             Text(item.title)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1)
             if !item.subtitle.isEmpty {
                 Text(item.subtitle)
-                    .font(.caption)
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -133,19 +154,27 @@ struct ShelfCard: View {
     }
 }
 
+/// One row of a track list shelf (CompactTrackRow): 48pt art, title, credit, ⋯.
 struct ItemRow: View {
     let item: ShelfItem
+    @EnvironmentObject private var player: PlayerModel
 
     var body: some View {
         HStack(spacing: 12) {
-            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? 26 : 6)
-                .frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).lineLimit(1)
-                Text(item.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? 24 : 7)
+                .frame(width: 48, height: 48)
+                .overlay {
+                    if let videoId = item.videoId, player.current?.videoId == videoId {
+                        PlayingBars(playing: player.isPlaying)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.system(size: 16, weight: .medium)).lineLimit(1)
+                Text(item.subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
 }
@@ -154,28 +183,27 @@ struct ShelfSection: View {
     let shelf: HomeShelf
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let strapline = shelf.strapline, !strapline.isEmpty {
-                    Text(strapline.uppercased())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                if !shelf.title.isEmpty {
-                    Text(shelf.title).font(.title2.bold())
-                }
-            }
-            .padding(.horizontal, Theme.gutter)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                if shelf.isList {
-                    LazyHGrid(rows: Array(repeating: GridItem(.fixed(56), spacing: 8), count: min(4, shelf.items.count)), spacing: 16) {
-                        ForEach(shelf.items) { item in
-                            ShelfItemButton(item: item) { ItemRow(item: item).frame(width: 300) }
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: shelf.title, subtitle: shelf.strapline)
+            if shelf.isList {
+                // Four rows to a page, as Recents and Quick picks on Android.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(Array(stride(from: 0, to: shelf.items.count, by: 4)), id: \.self) { start in
+                            VStack(spacing: 0) {
+                                ForEach(shelf.items[start..<min(start + 4, shelf.items.count)]) { item in
+                                    ShelfItemButton(item: item) { ItemRow(item: item) }
+                                }
+                            }
+                            .frame(width: UIScreen.main.bounds.width - Theme.gutter * 2 - 24, alignment: .top)
                         }
                     }
                     .padding(.horizontal, Theme.gutter)
-                } else {
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(shelf.items) { item in
                             ShelfItemButton(item: item) { ShelfCard(item: item) }
@@ -185,6 +213,7 @@ struct ShelfSection: View {
                 }
             }
         }
+        .padding(.bottom, 26)
     }
 }
 

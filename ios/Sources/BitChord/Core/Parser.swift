@@ -210,6 +210,9 @@ enum Parser {
         var subtitle = ""
         var strapline: String?
         var thumbnail: URL?
+        var credit: String?
+        var meta = ""
+        var about: String?
         for name in headerNames {
             guard let header = JSONWalk.collect(root, name).first else { continue }
             let headerTitle = header.o("title")?.runsText ?? ""
@@ -219,6 +222,12 @@ enum Parser {
             let pieces = [strapline, header.o("subtitle")?.runsText, header.o("secondSubtitle")?.runsText]
                 .compactMap { $0 }.filter { !$0.isEmpty }
             subtitle = pieces.joined(separator: " • ")
+            credit = strapline.flatMap { $0.isEmpty ? nil : $0 }
+            meta = [header.o("subtitle")?.runsText, header.o("secondSubtitle")?.runsText]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " • ")
+            about = JSONWalk.collect(header, "musicDescriptionShelfRenderer").first?.o("description")?.runsText
+                ?? header.o("description")?.runsText
+            if about?.isEmpty == true { about = nil }
             let thumbs = JSONWalk.collect(header, "musicThumbnailRenderer").first?.o("thumbnail")?.a("thumbnails")
                 ?? header.o("thumbnail")?.o("croppedSquareThumbnailRenderer")?.o("thumbnail")?.a("thumbnails")
                 ?? []
@@ -238,7 +247,8 @@ enum Parser {
                 entry.0 == "gridRenderer" ? gridShelf(entry.1) : carousel(entry.1)
             }
 
-        return BrowsePage(title: title, subtitle: subtitle, thumbnailURL: thumbnail, songs: pageSongs, shelves: shelves)
+        return BrowsePage(title: title, subtitle: subtitle, thumbnailURL: thumbnail, songs: pageSongs, shelves: shelves,
+                          credit: credit, meta: meta, about: about)
     }
 
     // MARK: Moods & genres

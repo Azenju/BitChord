@@ -6,6 +6,8 @@ struct SettingsView: View {
     @EnvironmentObject private var account: AccountStore
     @State private var showLogin = false
     @Environment(\.dismiss) private var dismiss
+    /// Pushed inside another navigation stack rather than shown as a sheet.
+    var embedded = false
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -13,7 +15,19 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        if embedded {
+            content
+        } else {
+            NavigationStack {
+                content
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } }
+                    }
+            }
+        }
+    }
+
+    private var content: some View {
             List {
                 Section {
                     if let session = account.session {
@@ -68,9 +82,5 @@ struct SettingsView: View {
             .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
             .navigationTitle("Réglages")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } }
-            }
-        }
     }
 }
