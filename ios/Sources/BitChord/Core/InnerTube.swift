@@ -251,19 +251,45 @@ final class InnerTube: @unchecked Sendable {
         Parser.page(try await browse(route.browseId, params: route.params), fallbackTitle: route.title)
     }
 
+    // MARK: Search (YtMusicRepository.searchPage and friends)
+
+    /// The first page of a search. Signed in by default, as the Android app
+    /// asks it: YouTube ranks a search by the account's listening.
+    func searchPage(_ query: String, filter: SearchFilter, anonymous: Bool = false) async throws -> SearchPage {
+        var extra: [String: Any] = ["query": query]
+        if let params = filter.params { extra["params"] = params }
+        let json = try await post("search", anonymous: anonymous, extra: extra)
+        return Parser.searchPage(json, includeVideos: filter == .videos)
+    }
+
+    /// The next page of a search, asked only when the list reaches its end.
+    func searchContinuation(_ token: String, filter: SearchFilter) async throws -> SearchPage {
+        let json = try await post(
+            "search",
+            query: [("ctoken", token), ("continuation", token), ("type", "next")],
+            extra: ["continuation": token]
+        )
+        return Parser.searchPage(json, includeVideos: filter == .videos)
+    }
+
+    /// The songs of a search, first page only, for callers that need candidates.
     func searchSongs(_ query: String) async throws -> [Song] {
-        let json = try await search(query, filter: .songs)
-        return Parser.songs(json)
+        try await searchPage(query, filter: .songs).rows.compactMap(\.song)
     }
 
-    func searchItems(_ query: String, filter: SearchFilter) async throws -> [ShelfItem] {
-        Parser.browseItems(try await search(query, filter: filter))
+    /// What YouTube Music would complete a half-typed query to.
+    func searchSuggestions(_ input: String) async throws -> [String] {
+        Parser.searchSuggestions(try await post("music/get_search_suggestions", extra: ["input": input]))
     }
 
-    func suggestions(_ input: String) async throws -> [String] {
-        let json = try await post("music/get_search_suggestions", extra: ["input": input])
-        return JSONWalk.collect(json, "searchSuggestionRenderer").map { $0.o("suggestion")?.runsText ?? "" }
-            .filter { !$0.isEmpty }
+    /// Live cards for the typeahead: the suggestion endpoint's own songs and
+    /// artists, signed in and kept out of the account's search history; only
+    /// when it has none, an anonymous search.
+    func searchTypeahead(_ input: String) async throws -> SearchPage {
+        let suggestions = try await post("music/get_search_suggestions", extra: ["input": input])
+        let cards = Parser.searchPage(suggestions).rows
+        if !cards.isEmpty { return SearchPage(rows: cards, continuation: nil) }
+        return Parser.searchPage(try await post("search", anonymous: true, extra: ["query": input]))
     }
 
     /// The radio YouTube Music builds from a song ("RDAMVM" + id).
@@ -533,10 +559,6 @@ final class InnerTube: @unchecked Sendable {
         return try await post("browse", extra: extra)
     }
 
-    private func search(_ query: String, filter: SearchFilter) async throws -> JSON {
-        try await post("search", extra: ["query": query, "params": filter.params])
-    }
-
     /// A visitor id, as the web player gets one before anything else. Some
     /// player clients answer "sign in to confirm you're not a bot" without it.
     private func ensureVisitorData() async {
@@ -557,10 +579,13 @@ final class InnerTube: @unchecked Sendable {
         _ endpoint: String,
         client: ClientInfo = .webRemix,
         host: String? = nil,
+        anonymous: Bool = false,
+        query: [(String, String)] = [],
         extra: [String: Any]
     ) async throws -> JSON {
         var components = URLComponents(string: "\(host ?? musicHost)/youtubei/v1/\(endpoint)")!
-        components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
+        components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
+            + [URLQueryItem(name: "prettyPrint", value: "false")]
         var request = URLRequest(url: components.url!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
@@ -575,10 +600,12 @@ final class InnerTube: @unchecked Sendable {
             request.setValue(origin, forHTTPHeaderField: "X-Origin")
             request.setValue("\(origin)/", forHTTPHeaderField: "Referer")
         }
-        let visitor = visitorData
+        // An anonymous call carries nothing of the account, its visitor id included.
+        let signedIn = session != nil
+        let visitor = anonymous && signedIn ? nil : visitorData
         if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         // The account's cookie goes only with the web client it was issued to.
-        let account = client.name == ClientInfo.webRemix.name ? session : nil
+        let account = client.name == ClientInfo.webRemix.name && !anonymous ? session : nil
         var user: [String: Any] = ["lockedSafetyMode": false]
         if let account {
             let origin = client.origin ?? musicHost

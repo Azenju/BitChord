@@ -193,5 +193,52 @@ let candidates = (1...6).map { Song(videoId: "a\($0)", title: "A\($0)", artist: 
 let batch = QueueBuilder.extend([seed], candidates, limit: 10)
 check(batch.map(\.videoId) == ["a1", "a2", "a3", "a4", "b1", "b2"], "extend caps artists, drops videos and repeats: \(batch.map(\.videoId))")
 
+// Search (InnertubeParser.parseSearchPage)
+let artistRun = #"{"text":"Daft Punk","navigationEndpoint":{"browseEndpoint":{"browseId":"UCdp"}}}"#
+let sep = #"{"text":" • "}"#
+func thumbText(_ w: Int, _ h: Int) -> String {
+    #"{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i.example/x","width":\#(w),"height":\#(h)}]}}}"#
+}
+func pageTypeText(_ id: String, _ type: String) -> String {
+    #"{"browseEndpoint":{"browseId":"\#(id)","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"\#(type)"}}}}"#
+}
+var searchText = ""
+searchText += #"{"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":["#
+searchText += #"{"musicCardShelfRenderer":{"title":{"runs":[{"text":"Get Lucky"}]},"subtitle":{"runs":[{"text":"Titre"},\#(sep),\#(artistRun),\#(sep),{"text":"6:09"}]},"onTap":{"watchEndpoint":{"videoId":"top"}},"thumbnail":\#(thumbText(120, 120))}},"#
+searchText += #"{"musicCardShelfRenderer":{"title":{"runs":[{"text":"MC Stan"}]},"subtitle":{"runs":[{"text":"Artiste"}]},"onTap":\#(pageTypeText("UCmc", "MUSIC_PAGE_TYPE_ARTIST")),"thumbnail":\#(thumbText(120, 120))"#
+searchText += #","contents":[{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"card1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Khuja Mat"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Titre"},\#(sep),{"text":"3:16"}]}}}],"thumbnail":\#(thumbText(60, 60))}}]}},"#
+searchText += #"{"musicShelfRenderer":{"contents":["#
+searchText += #"{"musicResponsiveListItemRenderer":{"navigationEndpoint":\#(pageTypeText("MPREalbum", "MUSIC_PAGE_TYPE_ALBUM"))"#
+searchText += #","overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"albumplay"}}}}}},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Random Access Memories"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Album"},\#(sep),\#(artistRun)]}}}],"thumbnail":\#(thumbText(60, 60))}},"#
+searchText += #"{"musicResponsiveListItemRenderer":{"navigationEndpoint":\#(pageTypeText("VLvid", "MUSIC_PAGE_TYPE_PLAYLIST")),"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Daily Top Music Videos"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Playlist"}]}}}]}},"#
+searchText += #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"top"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Get Lucky"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Titre"},\#(sep),\#(artistRun)]}}}],"thumbnail":\#(thumbText(60, 60))}},"#
+searchText += #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"song2"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"One More Time"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Titre"},\#(sep),\#(artistRun),\#(sep),{"text":"5:20"}]}}}],"thumbnail":\#(thumbText(60, 60))}},"#
+searchText += #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"video1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Around the World"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Vidéo"},\#(sep),\#(artistRun),\#(sep),{"text":"12 M vues"}]}}}],"thumbnail":\#(thumbText(400, 225))}}"#
+searchText += #"],"continuations":[{"nextContinuationData":{"continuation":"NEXT"}}]}}"#
+searchText += #"]}}}}]}}}"#
+let searchResponse = json(searchText)
+let searchResult = Parser.searchPage(searchResponse)
+check(searchResult.rows.map(\.key) == ["v:top", "b:UCmc", "v:card1", "b:MPREalbum", "v:song2"], "search page rows: \(searchResult.rows.map(\.key))")
+if case .topTrack(let top)? = searchResult.rows.first {
+    check(top.artist == "Daft Punk" && top.artistId == "UCdp" && top.durationText == "6:09" && !top.isVideo, "top result read off the card")
+} else { check(false, "top result is first") }
+check(searchResult.rows.compactMap(\.song).first { $0.videoId == "card1" }?.artist == "MC Stan", "artist card lends its rows its name")
+if case .browse(let album)? = searchResult.rows.first(where: { $0.key == "b:MPREalbum" }) {
+    check(album.type == .album, "album row read as a page, not its play button")
+} else { check(false, "album row kept") }
+check(searchResult.continuation == "NEXT", "search continuation token")
+let videosPage = Parser.searchPage(searchResponse, includeVideos: true)
+check(videosPage.rows.map(\.key) == ["b:MPREalbum", "v:video1"], "videos tab keeps only videos: \(videosPage.rows.map(\.key))")
+let continuationJSON = json(#"{"continuationContents":{"x":{"contents":[{"continuationItemRenderer":{"continuationEndpoint":{"commandExecutorCommand":{"commands":[{"other":1},{"continuationCommand":{"token":"EXEC"}}]}}}}]}}}"#)
+check(Parser.continuationToken(continuationJSON) == "EXEC", "continuation through a command executor")
+let suggestionJSON = json(#"{"contents":[{"searchSuggestionsSectionRenderer":{"contents":[{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"daft"},{"text":" punk"}]},"navigationEndpoint":{"searchEndpoint":{"query":"daft punk"}}}},{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"daft punk get lucky"}]}}},{"searchSuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"daft punk"}}}}]}}]}"#)
+check(Parser.searchSuggestions(suggestionJSON) == ["daft punk", "daft punk get lucky"], "search suggestions")
+var recents: [SearchHistoryEntry] = []
+for i in 0..<25 { recents = SearchHistoryList.recording(SearchHistoryEntry(id: "id\(i)", title: "t", subtitle: "", artworkURL: nil, entityType: .track), in: recents) }
+recents = SearchHistoryList.recording(SearchHistoryEntry(id: "ID10", title: "t", subtitle: "", artworkURL: nil, entityType: .track), in: recents)
+check(recents.count == 20 && recents.first?.id == "ID10" && recents.filter { $0.id.lowercased() == "id10" }.count == 1, "recents: newest first, one per id, twenty at most")
+check(SearchHistoryEntry(id: "MPSPPshow", title: "t", subtitle: "", artworkURL: nil, entityType: .track).corrected.entityType == .other
+      && SearchHistoryEntry(id: "q:abc", title: "abc", subtitle: "", artworkURL: nil, entityType: .track).song == nil, "recents: shows and raw queries")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

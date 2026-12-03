@@ -45,7 +45,12 @@ enum Parser {
     // MARK: Songs
 
     /// One `musicResponsiveListItemRenderer` row as a playable song.
-    static func song(from renderer: JSON, fallbackArtist: String? = nil, fallbackThumbnail: URL? = nil) -> Song? {
+    static func song(
+        from renderer: JSON,
+        fallbackArtist: String? = nil,
+        fallbackArtistId: String? = nil,
+        fallbackThumbnail: URL? = nil
+    ) -> Song? {
         let videoId = renderer.o("playlistItemData")?.s("videoId")
             ?? renderer.o("overlay")?.o("musicItemThumbnailOverlayRenderer")?.o("content")?
             .o("musicPlayButtonRenderer")?.o("playNavigationEndpoint")?.o("watchEndpoint")?.s("videoId")
@@ -96,7 +101,7 @@ enum Parser {
             thumbnailURL: bestThumbnail(thumbs) ?? fallbackThumbnail,
             durationText: duration,
             isVideo: rowType == "video" || rowType == "vidéo" || isWide,
-            artistId: artistId,
+            artistId: artistId ?? (linkedArtists.isEmpty && plainArtist == nil ? fallbackArtistId : nil),
             albumId: albumRun?.browseId,
             setVideoId: renderer.o("playlistItemData")?.s("playlistSetVideoId"),
             explicit: JSONWalk.collect(renderer, "musicInlineBadgeRenderer")
@@ -155,6 +160,194 @@ enum Parser {
 
     static func browseItems(_ root: Any) -> [ShelfItem] {
         JSONWalk.collect(root, "musicResponsiveListItemRenderer").compactMap(browseItem)
+    }
+
+    // MARK: Search (parseSearchPage in InnertubeParser.kt)
+
+    /// A playlist or album billed as a video compilation: its rows would all be dropped.
+    private static let videoWord = #"(?i)\bvideos?\b"#
+
+    private static func mentionsVideos(_ text: String) -> Bool {
+        text.range(of: videoWord, options: .regularExpression) != nil
+    }
+
+    private static func pageType(_ endpoint: JSON?) -> String {
+        endpoint?.o("browseEndpointContextSupportedConfigs")?.o("browseEndpointContextMusicConfig")?.s("pageType") ?? ""
+    }
+
+    /// One page of search results. The All tab's promoted card comes first,
+    /// then the rows in order; a row is read as a page before a song, since an
+    /// album row also carries a "play album" id. Music videos are kept only on
+    /// the Videos tab, and are the only thing kept there.
+    static func searchPage(_ root: JSON, includeVideos: Bool = false) -> SearchPage {
+        var cards: [JSON] = []
+        var rows: [(renderer: JSON, artist: String?, artistId: String?)] = []
+        // Android walks the tree twice and matches card rows by identity; one
+        // walk that carries the card's credit down is the same thing.
+        func walk(_ node: Any, credit: (String, String?)?) {
+            if let dict = node as? JSON {
+                if let row = dict["musicResponsiveListItemRenderer"] as? JSON {
+                    rows.append((row, credit?.0, credit?.1))
+                }
+                for (key, value) in dict {
+                    if key == "musicCardShelfRenderer", let card = value as? JSON {
+                        cards.append(card)
+                        walk(card, credit: includeVideos ? nil : cardShelfCredit(card))
+                    } else {
+                        walk(value, credit: credit)
+                    }
+                }
+            } else if let array = node as? [Any] {
+                for element in array { walk(element, credit: credit) }
+            }
+        }
+        walk(root, credit: nil)
+
+        var seen = Set<String>()
+        var out: [SearchResult] = []
+        if !includeVideos {
+            for card in cards {
+                if let song = cardShelfSong(card) {
+                    if !song.isVideo, seen.insert("v:\(song.videoId)").inserted { out.append(.topTrack(song)) }
+                } else if let item = cardShelfBrowse(card) {
+                    if seen.insert("b:\(item.browseId)").inserted { out.append(.browse(item)) }
+                }
+            }
+        }
+        for row in rows {
+            if let item = searchBrowseItem(row.renderer) {
+                if seen.insert("b:\(item.browseId)").inserted { out.append(.browse(item)) }
+            } else if let song = Parser.song(from: row.renderer, fallbackArtist: row.artist, fallbackArtistId: row.artistId),
+                      song.isVideo == includeVideos,
+                      seen.insert("v:\(song.videoId)").inserted {
+                out.append(.track(song))
+            }
+        }
+        return SearchPage(rows: out, continuation: continuationToken(root))
+    }
+
+    /// A result row that opens a page (parseBrowseItem).
+    static func searchBrowseItem(_ renderer: JSON) -> BrowseItem? {
+        guard let endpoint = renderer.o("navigationEndpoint")?.o("browseEndpoint"),
+              let browseId = endpoint.s("browseId") else { return nil }
+        let columns = flexColumns(renderer)
+        guard let title = columns.first?.runsText, !title.isEmpty else { return nil }
+        let subtitle = columns.count > 1 ? columns[1].runsText : ""
+        if mentionsVideos(title) || mentionsVideos(subtitle) { return nil }
+        return BrowseItem(
+            browseId: browseId,
+            title: title,
+            subtitle: subtitle,
+            thumbnailURL: bestThumbnail(thumbnails(of: renderer)),
+            type: BrowseType(pageType: pageType(endpoint))
+        )
+    }
+
+    /// The promoted song at the top of the All tab: its id and credits sit on
+    /// the card itself (parseCardShelfSong).
+    static func cardShelfSong(_ card: JSON) -> Song? {
+        guard let videoId = card.o("onTap")?.o("watchEndpoint")?.s("videoId") else { return nil }
+        let title = card.o("title")?.runsText ?? ""
+        guard !title.isEmpty else { return nil }
+        let runs = card.o("subtitle")?.a("runs") ?? []
+        let parts = runs.compactMap { $0.s("text") }.joined()
+            .components(separatedBy: " • ")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let duration = parts.last.flatMap { isDuration($0) ? $0 : nil }
+        let rowType = parts.first { typeWords.contains($0.lowercased()) }?.lowercased()
+        let linked = runs.filter { $0.browseId?.hasPrefix("UC") == true }
+        let plainArtist = parts.first { !isDuration($0) && !typeWords.contains($0.lowercased()) && !isTally($0) }
+        let albumRun = runs.first { $0.browseId?.hasPrefix("MPRE") == true }
+        let thumbs = thumbnails(of: card)
+        let notSquare: Bool = {
+            guard let last = thumbs.last, let w = last.int("width"), let h = last.int("height"), h > 0 else { return false }
+            return w != h
+        }()
+        let badges = (card["subtitleBadges"] as? [Any]) ?? []
+        return Song(
+            videoId: videoId,
+            title: title,
+            artist: linked.isEmpty
+                ? (plainArtist ?? "Artiste inconnu")
+                : linked.compactMap { $0.s("text") }.joined(separator: ", "),
+            album: albumRun?.s("text"),
+            thumbnailURL: bestThumbnail(thumbs),
+            durationText: duration,
+            isVideo: rowType == "video" || rowType == "vidéo" || notSquare,
+            artistId: linked.first?.browseId,
+            albumId: albumRun?.browseId,
+            explicit: JSONWalk.collect(badges, "musicInlineBadgeRenderer")
+                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil
+        )
+    }
+
+    /// Who the rows inside an artist's promoted card are by: they say only
+    /// "Song • 3:16" and the name is on the card (cardShelfCredit). A song
+    /// card's rows are related uploads by other people, so they get nothing.
+    static func cardShelfCredit(_ card: JSON) -> (String, String?)? {
+        guard let endpoint = card.o("onTap")?.o("browseEndpoint"),
+              pageType(endpoint).contains("ARTIST") else { return nil }
+        let name = card.o("title")?.runsText ?? ""
+        guard !name.isEmpty else { return nil }
+        return (name, endpoint.s("browseId"))
+    }
+
+    /// An artist, album or playlist in the promoted card (parseCardShelfBrowse).
+    static func cardShelfBrowse(_ card: JSON) -> BrowseItem? {
+        guard let endpoint = card.o("onTap")?.o("browseEndpoint"),
+              let browseId = endpoint.s("browseId") else { return nil }
+        let type = pageType(endpoint)
+        // An upload YouTube never matched to the catalogue: the real track is in the rows.
+        if type.contains("NON_MUSIC_AUDIO_TRACK") { return nil }
+        let title = card.o("title")?.runsText ?? ""
+        guard !title.isEmpty else { return nil }
+        let subtitle = card.o("subtitle")?.runsText ?? ""
+        if mentionsVideos(title) || mentionsVideos(subtitle) { return nil }
+        return BrowseItem(
+            browseId: browseId,
+            title: title,
+            subtitle: subtitle,
+            thumbnailURL: bestThumbnail(thumbnails(of: card)),
+            type: BrowseType(pageType: type)
+        )
+    }
+
+    /// The next page's token: the first continuationItemRenderer's command
+    /// (direct or inside a commandExecutorCommand), else the older
+    /// nextContinuationData.
+    static func continuationToken(_ root: JSON) -> String? {
+        let endpoint = deep(root, "continuationItemRenderer").first?.o("continuationEndpoint")
+        let command = endpoint?.o("continuationCommand")
+            ?? endpoint?.o("commandExecutorCommand")?.a("commands").lazy.compactMap { $0.o("continuationCommand") }.first
+        if let token = command?.s("token") { return token }
+        return deep(root, "nextContinuationData").first?.s("continuation")
+    }
+
+    /// What YouTube would complete a half-typed query to: the search the
+    /// suggestion runs, else its text, without repeats (parseSearchSuggestions).
+    static func searchSuggestions(_ root: JSON) -> [String] {
+        var seen = Set<String>()
+        return deep(root, "searchSuggestionRenderer").compactMap { renderer -> String? in
+            let query = renderer.o("navigationEndpoint")?.o("searchEndpoint")?.s("query")
+                ?? renderer.o("suggestion")?.runsText ?? ""
+            return query.trimmingCharacters(in: .whitespaces).isEmpty ? nil : query
+        }.filter { seen.insert($0).inserted }
+    }
+
+    /// Every object under `name`, descending into matches too (collectRenderers).
+    static func deep(_ root: Any, _ name: String) -> [JSON] {
+        var out: [JSON] = []
+        func walk(_ node: Any) {
+            if let dict = node as? JSON {
+                if let hit = dict[name] as? JSON { out.append(hit) }
+                for value in dict.values { walk(value) }
+            } else if let array = node as? [Any] {
+                for element in array { walk(element) }
+            }
+        }
+        walk(root)
+        return out
     }
 
     // MARK: Shelves

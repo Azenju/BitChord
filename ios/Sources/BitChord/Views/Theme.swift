@@ -53,6 +53,8 @@ enum Typo {
     static let titleSmall = Font.system(size: 14, weight: .regular)
     static let bodyLarge = Font.system(size: 16, weight: .regular)
     static let bodyMedium = Font.system(size: 14, weight: .regular)
+    /// Material's default labelLarge (14, W500), drawn a cut lighter.
+    static let labelLarge = Font.system(size: 14, weight: .regular)
     static let labelMedium = Font.system(size: 12, weight: .medium)
     static let labelSmall = Font.system(size: 11, weight: .medium)
 

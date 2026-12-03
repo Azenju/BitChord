@@ -109,27 +109,87 @@ struct BrowseRoute: Hashable {
     var title: String
 }
 
+/// YouTube Music's search tabs, in the Android app's order (SearchFilter in Models.kt).
 enum SearchFilter: String, CaseIterable, Identifiable {
-    case songs, albums, artists, playlists
+    /// The mixed page: songs, artists, albums and playlists.
+    case all, songs, videos, albums, artists, playlists, library
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
+        case .all: "Tout"
         case .songs: "Titres"
+        case .videos: "Vidéos"
         case .albums: "Albums"
         case .artists: "Artistes"
         case .playlists: "Playlists"
+        case .library: "Bibliothèque"
         }
     }
 
     /// The filter YouTube Music's own search tabs send (same values as the Android app).
-    var params: String {
+    var params: String? {
         switch self {
+        case .all: nil
         case .songs: "EgWKAQIIAWoKEAkQChAFEAMQBA=="
+        case .videos: "EgWKAQIQAWoKEAkQChAFEAMQBA=="
         case .albums: "EgWKAQIYAWoKEAkQChAFEAMQBA=="
         case .artists: "EgWKAQIgAWoKEAkQChAFEAMQBA=="
         case .playlists: "EgWKAQIoAWoKEAkQChAFEAMQBA=="
+        case .library: "agIYBA=="
         }
     }
+
+    /// The account's own library can only be searched signed in.
+    var requiresAuth: Bool { self == .library }
+}
+
+/// What a search row opens (BrowseType).
+enum BrowseType: String, Codable, Hashable {
+    case album, artist, playlist, other
+
+    init(pageType: String) {
+        if pageType.contains("ALBUM") { self = .album }
+        else if pageType.contains("ARTIST") { self = .artist }
+        else if pageType.contains("PLAYLIST") { self = .playlist }
+        else { self = .other }
+    }
+}
+
+/// A search row that opens a page (BrowseItem).
+struct BrowseItem: Hashable {
+    var browseId: String
+    var title: String
+    var subtitle: String
+    var thumbnailURL: URL?
+    var type: BrowseType
+}
+
+/// One search row (SearchResult): the promoted song, a song, or a page.
+enum SearchResult: Hashable {
+    case topTrack(Song)
+    case track(Song)
+    case browse(BrowseItem)
+
+    /// What two rows are the same by ("v:" a video, "b:" a page).
+    var key: String {
+        switch self {
+        case .topTrack(let song), .track(let song): "v:\(song.videoId)"
+        case .browse(let item): "b:\(item.browseId)"
+        }
+    }
+
+    var song: Song? {
+        switch self {
+        case .topTrack(let song), .track(let song): song
+        case .browse: nil
+        }
+    }
+}
+
+/// One page of search rows and the token for the next, if YouTube offers one.
+struct SearchPage {
+    var rows: [SearchResult]
+    var continuation: String?
 }
