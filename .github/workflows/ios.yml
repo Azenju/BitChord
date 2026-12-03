@@ -61,8 +61,11 @@ jobs:
             ios/Tools/StreamProbe/main.swift
           ./probe
 
+  # Manual only (Actions > iOS > Run workflow): the app is built with xtool on
+  # Linux; the GitHub Mac stays available for when that is not an option.
   ipa:
     name: Unsigned .ipa
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:
