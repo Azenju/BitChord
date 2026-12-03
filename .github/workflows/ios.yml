@@ -31,6 +31,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Parse every file
         run: swiftc -parse ios/Sources/BitChord/*.swift ios/Sources/BitChord/*/*.swift
+      # The networking and parsing code needs only Foundation, so Linux can
+      # type-check it fully; the UI needs the iOS SDK.
+      - name: Type-check the non-UI code
+        run: |
+          swiftc -typecheck -swift-version 5 \
+            ios/Sources/BitChord/Core/*.swift \
+            ios/Sources/BitChord/Player/Lyrics.swift \
+            ios/Sources/BitChord/Player/StreamResolver.swift
 
   ipa:
     name: Unsigned .ipa
