@@ -25,12 +25,10 @@ jobs:
   syntax:
     name: Swift syntax (Linux)
     runs-on: ubuntu-latest
+    container: swift:6.2
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: '6.1'
       - name: Parse every file
         run: swiftc -parse ios/Sources/BitChord/*.swift ios/Sources/BitChord/*/*.swift
 
