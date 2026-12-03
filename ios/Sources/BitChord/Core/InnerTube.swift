@@ -17,8 +17,13 @@ enum InnerTubeError: LocalizedError {
     }
 }
 
-/// The identity a request claims. Values mirror the Android app's
-/// `Innertube.kt` / `PlayerClient.kt`, which keeps them current.
+/// The identity a request claims. Player clients follow InnerTubeX's live
+/// catalog (MetrolistGroup/innertubex, `PlaybackClientCatalog.kt`), which the
+/// Android app uses and which records which clients still play without a PO
+/// token. As of its 2026-11 benchmarks:
+///  - VISIONOS 0.1 returns direct audio when the request carries visitorData;
+///  - IOS_PRODUCER returns unciphered progressive itag 18 (AAC ~96 kbps);
+///  - IOS and ANDROID_VR are listed as broken (SABR-only, or 403 after 512 KiB).
 struct ClientInfo {
     let name: String
     let id: String
@@ -26,30 +31,66 @@ struct ClientInfo {
     let userAgent: String
     var origin: String? = nil
     var extraContext: [String: Any] = [:]
+    /// Ask the player on music.youtube.com rather than www.youtube.com.
+    var musicPlayerEndpoint = false
+    /// Whether media fetches must repeat this client's User-Agent.
+    var mediaUserAgent = true
+
+    var label: String { "\(name) \(version)" }
+
+    static let musicOrigin = "https://music.youtube.com"
+    static let wwwOrigin = "https://www.youtube.com"
 
     static let webUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 
     static let webRemix = ClientInfo(
         name: "WEB_REMIX", id: "67", version: "1.20260707.12.00",
-        userAgent: webUserAgent, origin: "https://music.youtube.com"
+        userAgent: webUserAgent, origin: musicOrigin
+    )
+
+    static let visionOS01 = ClientInfo(
+        name: "VISIONOS", id: "101", version: "0.1",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+        origin: musicOrigin,
+        extraContext: [
+            "osName": "VISION_OS", "osVersion": "1.3",
+            "deviceMake": "Apple", "deviceModel": "RealityDevice14,1",
+            "platform": "MOBILE",
+        ],
+        musicPlayerEndpoint: true,
+        mediaUserAgent: false
+    )
+
+    static let visionOS = ClientInfo(
+        name: "VISIONOS", id: "101", version: "1.02",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        origin: musicOrigin,
+        extraContext: [
+            "osName": "visionOS", "osVersion": "26.5.23O471",
+            "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+        ],
+        musicPlayerEndpoint: true,
+        mediaUserAgent: false
+    )
+
+    static let iosProducer = ClientInfo(
+        name: "IOS_PRODUCER", id: "92", version: "0.10",
+        userAgent: "com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 18_6_2 like Mac OS X;)",
+        origin: wwwOrigin,
+        extraContext: [
+            "osName": "iPhone", "osVersion": "18.6.2.22G100",
+            "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+        ]
     )
 
     static let ios = ClientInfo(
         name: "IOS", id: "5", version: "21.26.4",
         userAgent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        origin: wwwOrigin,
         extraContext: [
             "deviceMake": "Apple", "deviceModel": "iPhone16,2",
             "osName": "iPhone", "osVersion": "18.3.2.22D82",
-        ]
-    )
-
-    static let androidVR = ClientInfo(
-        name: "ANDROID_VR", id: "28", version: "1.65.10",
-        userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        extraContext: [
-            "deviceMake": "Oculus", "deviceModel": "Quest 3",
-            "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
         ]
     )
 }
@@ -117,11 +158,17 @@ final class InnerTube: @unchecked Sendable {
 
     func player(videoId: String, client: ClientInfo) async throws -> JSON {
         if visitorData == nil { await ensureVisitorData() }
-        return try await post("player", client: client, host: youtubeHost, extra: [
+        var extra: [String: Any] = [
             "videoId": videoId,
             "contentCheckOk": true,
             "racyCheckOk": true,
-        ])
+        ]
+        if !client.musicPlayerEndpoint { extra["videoCheckOk"] = true }
+        return try await post(
+            "player", client: client,
+            host: client.musicPlayerEndpoint ? musicHost : youtubeHost,
+            extra: extra
+        )
     }
 
     // MARK: Plumbing
@@ -144,7 +191,11 @@ final class InnerTube: @unchecked Sendable {
         guard let result = try? await URLSession.shared.data(for: request),
               let body = String(data: result.0, encoding: .utf8),
               let range = body.range(of: #"Cg[A-Za-z0-9_%-]{40,}"#, options: .regularExpression)
-        else { return }
+        else {
+            // Any InnerTube answer carries one in responseContext; post() keeps it.
+            _ = try? await post("visitor_id", extra: [:])
+            return
+        }
         visitorData = String(body[range])
     }
 
@@ -160,6 +211,7 @@ final class InnerTube: @unchecked Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Goog-Api-Format-Version")
         request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(client.id, forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(client.version, forHTTPHeaderField: "X-YouTube-Client-Version")

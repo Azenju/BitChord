@@ -43,6 +43,16 @@ jobs:
             ios/Sources/BitChord/Core/*.swift \
             ios/Sources/BitChord/Player/Lyrics.swift \
             ios/Sources/BitChord/Player/StreamResolver.swift
+      # Informational: which YouTube clients give playable URLs right now
+      # (from GitHub's network, which YouTube treats more harshly than a phone).
+      - name: Probe YouTube streams
+        continue-on-error: true
+        run: |
+          swiftc -swift-version 5 -o probe \
+            ios/Sources/BitChord/Core/*.swift \
+            ios/Sources/BitChord/Player/StreamResolver.swift \
+            ios/Tools/StreamProbe/main.swift
+          ./probe
 
   ipa:
     name: Unsigned .ipa

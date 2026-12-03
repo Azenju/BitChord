@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct ResolvedStream {
     let url: URL
@@ -7,55 +10,81 @@ struct ResolvedStream {
     let headers: [String: String]
     let isHLS: Bool
     let client: String
+    /// What was picked, for error messages ("itag 140 audio/mp4").
+    let format: String
 }
 
-/// Finds a URL AVPlayer can play for a video id, without NewPipe.
-///
-/// Hypothesis to confirm on a device: the IOS client's HLS manifest plays
-/// as-is in AVPlayer, and the ANDROID_VR client's plain audio/mp4 (AAC) URLs
-/// serve as a fallback. Both are among the clients the Android app tries.
+/// Finds a URL AVPlayer can play for a video id, without NewPipe, PO tokens
+/// or signature deciphering: only clients that hand out plain URLs are used.
 enum StreamResolver {
-    static let clients: [ClientInfo] = [.ios, .androidVR]
+    /// Tried in order. See `ClientInfo` for why these.
+    static let clients: [ClientInfo] = [.visionOS01, .visionOS, .iosProducer, .ios]
 
-    static func resolve(videoId: String, excluding: Set<String> = []) async throws -> ResolvedStream {
+    static func resolve(
+        videoId: String,
+        excluding: Set<String> = [],
+        using clients: [ClientInfo] = clients
+    ) async throws -> ResolvedStream {
         var reasons: [String] = []
-        for client in clients where !excluding.contains(client.name) {
+        for client in clients where !excluding.contains(client.label) {
             do {
                 let response = try await InnerTube.shared.player(videoId: videoId, client: client)
                 if let stream = stream(from: response, client: client) { return stream }
-                reasons.append("\(client.name) : \(playability(response))")
+                reasons.append("\(client.label) : \(explain(response))")
             } catch {
-                reasons.append("\(client.name) : \(error.localizedDescription)")
+                reasons.append("\(client.label) : \(error.localizedDescription)")
             }
         }
         throw InnerTubeError.noStream(reasons.joined(separator: " ; "))
     }
 
-    private static func stream(from response: JSON, client: ClientInfo) -> ResolvedStream? {
-        guard let data = response.o("streamingData") else { return nil }
-        let headers = ["User-Agent": client.userAgent]
-        let hls = data.s("hlsManifestUrl").flatMap(URL.init(string:))
-
-        // The iOS client's direct URLs want a PO token; its HLS manifest does not.
-        if client.name == "IOS", let hls {
-            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.name)
+    static func stream(from response: JSON, client: ClientInfo) -> ResolvedStream? {
+        guard response.o("playabilityStatus")?.s("status") == "OK",
+              let data = response.o("streamingData") else { return nil }
+        var headers: [String: String] = [:]
+        if client.mediaUserAgent {
+            headers["User-Agent"] = client.userAgent
+            headers["Accept"] = "*/*"
+        }
+        func make(_ format: JSON, _ kind: String) -> ResolvedStream? {
+            guard let url = format.s("url").flatMap(URL.init(string:)) else { return nil }
+            let itag = format.int("itag").map(String.init) ?? "?"
+            return ResolvedStream(url: url, headers: headers, isHLS: false, client: client.label,
+                                  format: "itag \(itag) \(kind)")
         }
 
-        // AAC in MP4 is what AVPlayer plays natively; Opus/WebM it does not.
+        // 1. Audio-only AAC in MP4: what AVPlayer plays natively (not Opus/WebM).
         let audio = data.a("adaptiveFormats")
             .filter { ($0.s("mimeType") ?? "").hasPrefix("audio/mp4") && $0.s("url") != nil }
             .sorted { ($0.int("bitrate") ?? 0) > ($1.int("bitrate") ?? 0) }
-        if let best = audio.first, let url = best.s("url").flatMap(URL.init(string:)) {
-            return ResolvedStream(url: url, headers: headers, isHLS: false, client: client.name)
-        }
-        if let hls {
-            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.name)
+        if let best = audio.first, let stream = make(best, "audio/mp4") { return stream }
+
+        // 2. Progressive MP4 (video + AAC audio in one file), e.g. itag 18.
+        let progressive = data.a("formats")
+            .filter { ($0.s("mimeType") ?? "").hasPrefix("video/mp4") && $0.s("url") != nil }
+            .sorted { ($0.int("bitrate") ?? 0) < ($1.int("bitrate") ?? 0) }
+        if let lightest = progressive.first, let stream = make(lightest, "video/mp4") { return stream }
+
+        // 3. HLS, which AVPlayer reads directly.
+        if let hls = data.s("hlsManifestUrl").flatMap(URL.init(string:)) {
+            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.label, format: "HLS")
         }
         return nil
     }
 
-    private static func playability(_ response: JSON) -> String {
+    /// Why a response gave nothing usable, in a few words.
+    static func explain(_ response: JSON) -> String {
         let status = response.o("playabilityStatus")
-        return [status?.s("status"), status?.s("reason")].compactMap { $0 }.joined(separator: " – ")
+        let state = status?.s("status") ?? "?"
+        if state != "OK" {
+            return [state, status?.s("reason")].compactMap { $0 }.joined(separator: " – ")
+        }
+        guard let data = response.o("streamingData") else { return "OK mais aucun streamingData" }
+        let adaptive = data.a("adaptiveFormats")
+        let plain = adaptive.filter { $0.s("url") != nil }.count
+        let ciphered = adaptive.filter { $0["signatureCipher"] != nil }.count
+        let sabr = data.s("serverAbrStreamingUrl") != nil
+        return "OK mais rien de lisible (\(adaptive.count) formats, \(plain) en clair, \(ciphered) chiffrés"
+            + (sabr ? ", SABR seul" : "") + ")"
     }
 }

@@ -41,7 +41,10 @@ final class PlayerModel: ObservableObject {
     private var artworkTask: Task<Void, Never>?
     private var artworkImage: UIImage?
     private var triedClients: Set<String> = []
-    private var currentClient: String?
+    private var currentStream: ResolvedStream?
+    /// Why each stream that resolved still would not play, for the error message.
+    private var playbackFailures: [String] = []
+    private var failObserver: NSObjectProtocol?
 
     init() {
         configureAudioSession()
@@ -194,6 +197,8 @@ final class PlayerModel: ObservableObject {
         isLoading = true
         errorMessage = nil
         triedClients = []
+        playbackFailures = []
+        currentStream = nil
         artworkImage = nil
         LibraryStore.shared.recordPlay(song)
         updateNowPlayingInfo()
@@ -215,13 +220,14 @@ final class PlayerModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
                 self.isLoading = false
-                self.errorMessage = "Lecture impossible : \(error.localizedDescription)"
+                let details = ([error.localizedDescription] + self.playbackFailures).joined(separator: "\n")
+                self.errorMessage = "Lecture impossible.\n\(details)"
             }
         }
     }
 
-    private func attach(_ stream: ResolvedStream) {
-        currentClient = stream.client
+    private func attach(_ stream: ResolvedStream, resumeAt: Double = 0) {
+        currentStream = stream
         triedClients.insert(stream.client)
         let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
         let item = AVPlayerItem(asset: asset)
@@ -236,24 +242,65 @@ final class PlayerModel: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.itemDidFinish() }
         }
+        let streamURL = stream.url
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
-            let message = item.error?.localizedDescription
-            Task { @MainActor in self?.itemStatusChanged(status, message: message) }
+            let message = Self.describe(item.error)
+            Task { @MainActor in
+                if status == .failed { self?.streamFailed(message, url: streamURL) }
+            }
+        }
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        // A URL can start fine and be refused later (HTTP 403 past the first range).
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] note in
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            let message = Self.describe(error)
+            MainActor.assumeIsolated { self?.streamFailed(message, url: streamURL) }
         }
         try? AVAudioSession.sharedInstance().setActive(true)
         player.replaceCurrentItem(with: item)
+        if resumeAt > 1 {
+            player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
+        }
         player.play()
     }
 
-    private func itemStatusChanged(_ status: AVPlayerItem.Status, message: String?) {
-        guard status == .failed, let song = current else { return }
+    /// The error AVPlayer gives, with the underlying one (often the HTTP status).
+    nonisolated private static func describe(_ error: Error?) -> String {
+        guard let error = error as NSError? else { return "erreur inconnue" }
+        var text = "\(error.localizedDescription) (\(error.domain) \(error.code))"
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " ← \(underlying.domain) \(underlying.code)"
+        }
+        return text
+    }
+
+    private func streamFailed(_ message: String, url: URL) {
+        // Both the status and the failure notification can fire for one item.
+        guard let song = current, let stream = currentStream, stream.url == url else { return }
+        currentStream = nil
+        playbackFailures.append("\(stream.client) [\(stream.format)] : \(message)")
         // This client's URL would not play: try the next one before giving up.
+        let resumeAt = position
         if triedClients.count < StreamResolver.clients.count {
-            resolveAndPlay(song)
+            loadTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let next = try await StreamResolver.resolve(videoId: song.videoId, excluding: self.triedClients)
+                    guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
+                    self.attach(next, resumeAt: resumeAt)
+                } catch {
+                    guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
+                    self.isLoading = false
+                    let details = ([error.localizedDescription] + self.playbackFailures).joined(separator: "\n")
+                    self.errorMessage = "Lecture impossible.\n\(details)"
+                }
+            }
         } else {
             isLoading = false
-            errorMessage = "Lecture impossible : \(message ?? "erreur inconnue")"
+            errorMessage = "Lecture impossible.\n" + playbackFailures.joined(separator: "\n")
         }
     }
 
