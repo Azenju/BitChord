@@ -3,10 +3,29 @@ import SwiftUI
 struct LibraryView: View {
     @EnvironmentObject private var player: PlayerModel
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var account: AccountStore
+    @State private var showLogin = false
 
     var body: some View {
         List {
-            Section {
+            if account.isSignedIn {
+                Section("YouTube Music") {
+                    ForEach(InnerTube.libraryRoutes) { entry in
+                        NavigationLink(value: entry.route) {
+                            Label(entry.route.title, systemImage: entry.icon)
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    Button {
+                        showLogin = true
+                    } label: {
+                        Label("Connecte-toi pour retrouver ta bibliothèque YouTube Music", systemImage: "person.crop.circle.badge.plus")
+                    }
+                }
+            }
+            Section("Sur ce téléphone") {
                 NavigationLink {
                     SongListView(title: "Titres aimés", songs: library.liked)
                 } label: {
@@ -31,6 +50,7 @@ struct LibraryView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Bibliothèque")
+        .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
         .browseDestinations()
         .miniPlayerInset()
     }

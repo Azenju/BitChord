@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var addons = AddonStore.shared
+    @EnvironmentObject private var account: AccountStore
+    @State private var showLogin = false
     @Environment(\.dismiss) private var dismiss
 
     private var version: String {
@@ -13,9 +15,29 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Compte") {
-                    Label("Connexion YouTube Music : bientôt", systemImage: "person.crop.circle.badge.clock")
-                        .foregroundStyle(.secondary)
+                Section {
+                    if let session = account.session {
+                        HStack(spacing: 12) {
+                            AccountBadge(size: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(session.name ?? "Compte YouTube Music").font(.headline)
+                                if let handle = session.handle { Text(handle).font(.subheadline).foregroundStyle(.secondary) }
+                            }
+                        }
+                        Button("Se déconnecter", role: .destructive) { account.signOut() }
+                    } else {
+                        Button {
+                            showLogin = true
+                        } label: {
+                            Label("Se connecter à YouTube Music", systemImage: "person.crop.circle.badge.plus")
+                        }
+                    }
+                } header: {
+                    Text("Compte")
+                } footer: {
+                    if !account.isSignedIn {
+                        Text("Ton accueil personnalisé, tes playlists, tes titres aimés et tes mixes. La session reste sur le téléphone, dans le trousseau.")
+                    }
                 }
                 Section {
                     NavigationLink {
@@ -43,6 +65,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
             .navigationTitle("Réglages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

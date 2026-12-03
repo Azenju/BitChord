@@ -64,5 +64,16 @@ check(AddonMatcher.best([rows[3]], for: song) == nil, "rejects another artist")
 let accented = Song(videoId: "w", title: "Façon Sex", artist: "Nekfeu", durationText: "3:10")
 check(AddonMatcher.best([AddonTrack(json: ["id": "9", "title": "FACON SEX", "artist": "Nekfeu", "duration": 191])], for: accented)?.id == "9", "folds case and accents")
 
-print(failed == 0 ? "All addon checks passed." : "\(failed) addon check(s) failed.")
+
+// Account request signing.
+check(SHA1.hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d", "SHA-1 abc")
+check(SHA1.hex("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709", "SHA-1 empty")
+check(SHA1.hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "84983e441c3bd26ebaae4aa1f95129e5e54670f1", "SHA-1 two blocks")
+let session = AccountSession(cookie: "YSC=x; __Secure-3PAPISID=other; SAPISID=SAPI/abc; HSID=h")
+check(session.sapisid == "SAPI/abc", "SAPISID from cookie")
+check(session.authorization(origin: "https://music.youtube.com", now: Date(timeIntervalSince1970: 1_700_000_000))
+      == "SAPISIDHASH 1700000000_2414f9c46405c002165474453cc6d1360afe3e1f", "SAPISIDHASH")
+check(AccountSession(cookie: "YSC=x").sapisid == nil, "no SAPISID")
+
+print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

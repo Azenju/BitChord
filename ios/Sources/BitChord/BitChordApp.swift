@@ -4,6 +4,7 @@ import SwiftUI
 struct BitChordApp: App {
     @StateObject private var player = PlayerModel()
     @StateObject private var library = LibraryStore.shared
+    @StateObject private var account = AccountStore.shared
 
     init() {
         // Artwork is fetched again and again while scrolling; keep it around.
@@ -15,6 +16,7 @@ struct BitChordApp: App {
             RootView()
                 .environmentObject(player)
                 .environmentObject(library)
+                .environmentObject(account)
                 .tint(Theme.accent)
         }
     }

@@ -95,7 +95,47 @@ struct ClientInfo {
     )
 }
 
-/// Anonymous YouTube Music client (no account yet).
+/// A signed-in YouTube Music session: the cookies of music.youtube.com and
+/// which account in them is meant (one Google login can hold several).
+struct AccountSession: Codable, Equatable {
+    var cookie: String
+    var dataSyncId: String?
+    var authUser: String = "0"
+    var visitorData: String?
+    var name: String?
+    var handle: String?
+    var photoURL: URL?
+
+    /// The cookie Google signs requests with.
+    var sapisid: String? {
+        let jar = Dictionary(cookie.split(separator: ";").compactMap { entry -> (String, String)? in
+            let parts = entry.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+            return (parts[0], parts[1])
+        }, uniquingKeysWith: { first, _ in first })
+        return ["SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"].lazy.compactMap { jar[$0] }.first
+    }
+
+    /// `SAPISIDHASH {ts}_{sha1("{ts} {SAPISID} {origin}")}`, as the web client sends.
+    func authorization(origin: String, now: Date = Date()) -> String? {
+        guard let sapisid else { return nil }
+        let timestamp = Int(now.timeIntervalSince1970)
+        return "SAPISIDHASH \(timestamp)_\(SHA1.hex("\(timestamp) \(sapisid) \(origin)"))"
+    }
+}
+
+enum AccountError: LocalizedError {
+    case noCookie, signedOut
+
+    var errorDescription: String? {
+        switch self {
+        case .noCookie: return "Cookie de connexion introuvable (SAPISID)"
+        case .signedOut: return "YouTube Music ne reconnaît pas cette session"
+        }
+    }
+}
+
+/// The YouTube Music client: anonymous, or signed in once a session is set.
 final class InnerTube: @unchecked Sendable {
     static let shared = InnerTube()
 
@@ -103,11 +143,83 @@ final class InnerTube: @unchecked Sendable {
     private let youtubeHost = "https://www.youtube.com"
     private let lock = NSLock()
     private var _visitorData: String?
+    private var _session: AccountSession?
 
     private var visitorData: String? {
         get { lock.lock(); defer { lock.unlock() }; return _visitorData }
         set { lock.lock(); _visitorData = newValue; lock.unlock() }
     }
+
+    /// Set by the account store; nil browses as a guest.
+    var session: AccountSession? {
+        get { lock.lock(); defer { lock.unlock() }; return _session }
+        set {
+            lock.lock()
+            _session = newValue
+            // A visitor id belongs to a session: never mix an anonymous one with an account.
+            _visitorData = newValue?.visitorData
+            lock.unlock()
+        }
+    }
+
+    // MARK: Account
+
+    /// Checks a cookie against music.youtube.com and reads which account it is.
+    func signIn(cookie: String) async throws -> AccountSession {
+        var candidate = AccountSession(cookie: cookie)
+        guard candidate.sapisid != nil else { throw AccountError.noCookie }
+        // The page's ytcfg says whether the cookie is signed in, and as whom.
+        var request = URLRequest(url: URL(string: "\(musicHost)/")!)
+        request.httpShouldHandleCookies = false
+        request.setValue(ClientInfo.webUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(Locale.preferredLanguages.first ?? "en", forHTTPHeaderField: "Accept-Language")
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(candidate.authorization(origin: musicHost), forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let html = String(decoding: data, as: UTF8.self)
+        func config(_ key: String) -> String? {
+            guard let range = html.range(of: "\"\(key)\"\\s*:\\s*\"?([^\",}]*)", options: .regularExpression) else { return nil }
+            let match = String(html[range])
+            guard let colon = match.firstIndex(of: ":") else { return nil }
+            let value = match[match.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+            return value.isEmpty ? nil : value
+        }
+        guard config("LOGGED_IN") == "true" else { throw AccountError.signedOut }
+        if let delegated = config("DELEGATED_SESSION_ID") {
+            candidate.dataSyncId = delegated
+        } else if let raw = config("DATASYNC_ID") {
+            let parts = raw.components(separatedBy: "||")
+            candidate.dataSyncId = parts.count > 1 && !parts[1].isEmpty ? parts[1] : (parts.first.flatMap { $0.isEmpty ? nil : $0 })
+        }
+        candidate.authUser = config("SESSION_INDEX") ?? "0"
+        candidate.visitorData = config("VISITOR_DATA")
+        session = candidate
+        if let menu = try? await post("account/account_menu", extra: [:]),
+           let header = JSONWalk.collect(menu, "activeAccountHeaderRenderer").first {
+            candidate.name = header.o("accountName")?.runsText
+            candidate.handle = [header.o("channelHandle")?.runsText, header.o("email")?.runsText]
+                .compactMap { $0 }.first { !$0.isEmpty }
+            candidate.photoURL = Parser.bestThumbnail(header.o("accountPhoto")?.a("thumbnails") ?? [], size: 120)
+            session = candidate
+        }
+        return candidate
+    }
+
+    /// The account's library pages, as browse routes.
+    struct LibraryEntry: Identifiable {
+        let icon: String
+        let route: BrowseRoute
+        var id: String { route.browseId }
+    }
+
+    static let libraryRoutes: [LibraryEntry] = [
+        LibraryEntry(icon: "heart.fill", route: BrowseRoute(browseId: "VLLM", title: "Titres aimés")),
+        LibraryEntry(icon: "music.note.list", route: BrowseRoute(browseId: "FEmusic_liked_playlists", title: "Playlists")),
+        LibraryEntry(icon: "square.stack", route: BrowseRoute(browseId: "FEmusic_liked_albums", title: "Albums")),
+        LibraryEntry(icon: "music.mic", route: BrowseRoute(browseId: "FEmusic_library_corpus_artists", title: "Artistes")),
+        LibraryEntry(icon: "sparkles", route: BrowseRoute(browseId: "FEmusic_mixed_for_you", title: "Mixes pour toi")),
+        LibraryEntry(icon: "clock.arrow.circlepath", route: BrowseRoute(browseId: "FEmusic_history", title: "Historique YouTube")),
+    ]
 
     private var hl: String { Locale.current.language.languageCode?.identifier ?? "en" }
     private var gl: String { Locale.current.region?.identifier ?? "US" }
@@ -223,6 +335,17 @@ final class InnerTube: @unchecked Sendable {
         }
         let visitor = visitorData
         if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
+        // The account's cookie goes only with the web client it was issued to.
+        let account = client.name == ClientInfo.webRemix.name ? session : nil
+        var user: [String: Any] = ["lockedSafetyMode": false]
+        if let account {
+            let origin = client.origin ?? musicHost
+            request.httpShouldHandleCookies = false
+            request.setValue(account.cookie, forHTTPHeaderField: "Cookie")
+            request.setValue(account.authorization(origin: origin), forHTTPHeaderField: "Authorization")
+            request.setValue(account.authUser, forHTTPHeaderField: "X-Goog-AuthUser")
+            if let id = account.dataSyncId { user["onBehalfOfUser"] = id }
+        }
 
         var clientContext: [String: Any] = [
             "clientName": client.name,
@@ -236,7 +359,7 @@ final class InnerTube: @unchecked Sendable {
         var body: [String: Any] = [
             "context": [
                 "client": clientContext,
-                "user": ["lockedSafetyMode": false],
+                "user": user,
                 "request": ["useSsl": true],
             ] as [String: Any],
         ]

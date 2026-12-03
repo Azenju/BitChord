@@ -13,12 +13,16 @@ automatiquement par GitHub Actions à chaque modification.
 - Paroles synchronisées (LRCLIB)
 - Écran verrouillé, Centre de contrôle, AirPlay, lecture en arrière-plan
 - Titres aimés et historique, stockés sur le téléphone
+- Connexion au compte YouTube Music (Réglages > Compte) : accueil personnalisé,
+  et dans Bibliothèque tes titres aimés, playlists, albums, artistes, mixes et
+  historique. Si Google refuse la page de connexion intégrée, le menu « … »
+  permet de coller le cookie de music.youtube.com copié depuis un navigateur.
 - Sources Hi-Res (Réglages > Sources Hi-Res) : le même protocole d'addons que
   l'application Android. Chaque titre est cherché sur tes addons avant YouTube,
   et la qualité jouée s'affiche sous le titre. Les flux DASH et chiffrés ne sont
   pas lisibles sur iOS ; l'addon suivant ou YouTube prend alors le relais.
 
-Pas encore : connexion au compte YouTube Music, téléchargements, Automix,
+Pas encore : téléchargements, Automix,
 Listen Together, égaliseur.
 
 ## Option 1 : récupérer le .ipa compilé par GitHub (le plus simple)
