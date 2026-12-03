@@ -21,6 +21,8 @@ final class PlayerModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var showNowPlaying = false
     @Published var repeatMode: RepeatMode = .off
+    /// Where the current track comes from and in what quality.
+    @Published private(set) var streamLabel: String?
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
 
@@ -199,6 +201,7 @@ final class PlayerModel: ObservableObject {
         triedClients = []
         playbackFailures = []
         currentStream = nil
+        streamLabel = nil
         artworkImage = nil
         LibraryStore.shared.recordPlay(song)
         updateNowPlayingInfo()
@@ -214,7 +217,7 @@ final class PlayerModel: ObservableObject {
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let stream = try await StreamResolver.resolve(videoId: song.videoId, excluding: self.triedClients)
+                let stream = try await self.resolveStream(for: song)
                 guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
                 self.attach(stream)
             } catch {
@@ -226,8 +229,24 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    /// The user's addons first (lossless when they have it), then YouTube.
+    private func resolveStream(for song: Song) async throws -> ResolvedStream {
+        let addons = AddonStore.shared.active
+        if addons.contains(where: { !triedClients.contains(AddonResolver.label($0)) }) {
+            let (hit, failures) = await AddonResolver.resolve(song: song, addons: addons, excluding: triedClients)
+            playbackFailures += failures
+            if let hit { return hit }
+            // None of them has it: don't ask them again for this track.
+            for addon in addons { triedClients.insert(AddonResolver.label(addon)) }
+        }
+        return try await StreamResolver.resolve(videoId: song.videoId, excluding: triedClients)
+    }
+
     private func attach(_ stream: ResolvedStream, resumeAt: Double = 0) {
         currentStream = stream
+        streamLabel = stream.client.hasPrefix("Addon ")
+            ? "\(stream.format) · \(stream.client.dropFirst(6))"
+            : "YouTube · \(stream.format)"
         triedClients.insert(stream.client)
         let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
         let item = AVPlayerItem(asset: asset)
@@ -284,11 +303,11 @@ final class PlayerModel: ObservableObject {
         playbackFailures.append("\(stream.client) [\(stream.format)] : \(message)")
         // This client's URL would not play: try the next one before giving up.
         let resumeAt = position
-        if triedClients.count < StreamResolver.clients.count {
+        if triedClients.count < StreamResolver.clients.count + AddonStore.shared.active.count {
             loadTask = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let next = try await StreamResolver.resolve(videoId: song.videoId, excluding: self.triedClients)
+                    let next = try await self.resolveStream(for: song)
                     guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
                     self.attach(next, resumeAt: resumeAt)
                 } catch {

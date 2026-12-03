@@ -64,6 +64,15 @@ struct NowPlayingView: View {
                     .font(.title3)
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
+                if let label = player.streamLabel {
+                    Text(label)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.white.opacity(0.12), in: Capsule())
+                        .lineLimit(1)
+                        .padding(.top, 4)
+                }
             }
             Spacer(minLength: 0)
             likeButton

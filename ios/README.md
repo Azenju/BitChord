@@ -13,6 +13,10 @@ automatiquement par GitHub Actions à chaque modification.
 - Paroles synchronisées (LRCLIB)
 - Écran verrouillé, Centre de contrôle, AirPlay, lecture en arrière-plan
 - Titres aimés et historique, stockés sur le téléphone
+- Sources Hi-Res (Réglages > Sources Hi-Res) : le même protocole d'addons que
+  l'application Android. Chaque titre est cherché sur tes addons avant YouTube,
+  et la qualité jouée s'affiche sous le titre. Les flux DASH et chiffrés ne sont
+  pas lisibles sur iOS ; l'addon suivant ou YouTube prend alors le relais.
 
 Pas encore : connexion au compte YouTube Music, téléchargements, Automix,
 Listen Together, égaliseur.

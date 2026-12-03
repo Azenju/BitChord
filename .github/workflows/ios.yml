@@ -43,6 +43,13 @@ jobs:
             ios/Sources/BitChord/Core/*.swift \
             ios/Sources/BitChord/Player/Lyrics.swift \
             ios/Sources/BitChord/Player/StreamResolver.swift
+      - name: Check the addon protocol code
+        run: |
+          swiftc -swift-version 5 -o addoncheck \
+            ios/Sources/BitChord/Core/*.swift \
+            ios/Sources/BitChord/Player/StreamResolver.swift \
+            ios/Tools/AddonCheck/main.swift
+          ./addoncheck
       # Informational: which YouTube clients give playable URLs right now
       # (from GitHub's network, which YouTube treats more harshly than a phone).
       - name: Probe YouTube streams

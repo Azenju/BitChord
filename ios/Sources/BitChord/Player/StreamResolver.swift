@@ -49,8 +49,10 @@ enum StreamResolver {
         func make(_ format: JSON, _ kind: String) -> ResolvedStream? {
             guard let url = format.s("url").flatMap(URL.init(string:)) else { return nil }
             let itag = format.int("itag").map(String.init) ?? "?"
+            let kbps = (format.int("averageBitrate") ?? format.int("bitrate")).map { " \($0 / 1000) kbps" } ?? ""
+            let label = kind == "audio/mp4" ? "AAC\(kbps)" : "AAC ~96 kbps (vidéo)"
             return ResolvedStream(url: url, headers: headers, isHLS: false, client: client.label,
-                                  format: "itag \(itag) \(kind)")
+                                  format: "\(label) · itag \(itag)")
         }
 
         // 1. Audio-only AAC in MP4: what AVPlayer plays natively (not Opus/WebM).
@@ -67,7 +69,7 @@ enum StreamResolver {
 
         // 3. HLS, which AVPlayer reads directly.
         if let hls = data.s("hlsManifestUrl").flatMap(URL.init(string:)) {
-            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.label, format: "HLS")
+            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.label, format: "AAC (HLS)")
         }
         return nil
     }

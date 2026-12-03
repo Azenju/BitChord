@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var addons = AddonStore.shared
     @Environment(\.dismiss) private var dismiss
 
     private var version: String {
@@ -15,6 +16,21 @@ struct SettingsView: View {
                 Section("Compte") {
                     Label("Connexion YouTube Music : bientôt", systemImage: "person.crop.circle.badge.clock")
                         .foregroundStyle(.secondary)
+                }
+                Section {
+                    NavigationLink {
+                        AddonsView()
+                    } label: {
+                        LabeledContent {
+                            Text(addons.active.isEmpty ? "YouTube seul" : "\(addons.active.count) addon(s)")
+                        } label: {
+                            Label("Sources Hi-Res", systemImage: "waveform.badge.plus")
+                        }
+                    }
+                } header: {
+                    Text("Lecture")
+                } footer: {
+                    Text("YouTube fournit de l'AAC autour de 128 kbps. Pour du FLAC ou du Hi-Res, ajoute un addon.")
                 }
                 Section("Bibliothèque") {
                     Button("Effacer l'historique d'écoute", role: .destructive) { library.clearHistory() }
