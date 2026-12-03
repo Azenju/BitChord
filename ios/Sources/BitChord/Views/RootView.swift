@@ -24,23 +24,10 @@ struct RootView: View {
             )
     }
 
-    @ViewBuilder private var content: some View {
-        if #available(iOS 26.0, *) {
-            tabs
-                .tabViewBottomAccessory { MiniPlayerContent() }
-                .tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            tabs.overlay(alignment: .bottom) {
-                if player.current != nil {
-                    MiniPlayerContent()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 54)
-                }
-            }
-        }
-    }
+    /// The mini player is not laid out here but on every page, through
+    /// `miniPlayerInset()`: the iOS 26 tab-bar accessory never showed on a
+    /// device, and an overlay cannot know the tab bar's height on every iOS.
+    private var content: some View { tabs }
 
     private var tabs: some View {
         TabView(selection: $tab) {
@@ -119,14 +106,21 @@ extension View {
 private struct MiniPlayerInset: ViewModifier {
     @EnvironmentObject private var player: PlayerModel
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.safeAreaInset(edge: .bottom) {
-                Color.clear.frame(height: player.current == nil ? 0 : 64)
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if player.current != nil {
+                MiniPlayerContent()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.08))
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.spring(duration: 0.35), value: player.current != nil)
     }
 }
