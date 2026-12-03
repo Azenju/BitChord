@@ -86,6 +86,13 @@ struct ClientInfo {
         ]
     )
 
+    /// The Android Music app: the only client YouTube gives timed lyrics to.
+    static let androidMusic = ClientInfo(
+        name: "ANDROID_MUSIC", id: "21", version: "7.21.50",
+        userAgent: "com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 14) gzip",
+        extraContext: ["osName": "Android", "osVersion": "14", "androidSdkVersion": 34, "platform": "MOBILE"]
+    )
+
     static let ios = ClientInfo(
         name: "IOS", id: "5", version: "21.26.4",
         userAgent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
@@ -435,6 +442,26 @@ final class InnerTube: @unchecked Sendable {
         request.setValue(session.authorization(origin: musicHost), forHTTPHeaderField: "Authorization")
         if let visitor = visitorData { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         _ = try? await URLSession.shared.data(for: request)
+    }
+
+    // MARK: Lyrics
+
+    /// The watch page of a video, whose tabs hold the Lyrics one.
+    func next(videoId: String) async throws -> JSON {
+        try await post("next", extra: ["videoId": videoId, "playlistId": "RDAMVM\(videoId)", "isAudioOnly": true])
+    }
+
+    /// A browse page asked as the Android Music app, anonymously: its lyrics
+    /// page carries `timedLyricsData`, the web one only plain text.
+    func browseMobile(_ browseId: String, params: String? = nil) async throws -> JSON {
+        var extra: [String: Any] = ["browseId": browseId]
+        if let params { extra["params"] = params }
+        return try await post("browse", client: .androidMusic, extra: extra)
+    }
+
+    /// The same page as the web client sees it.
+    func browseLyrics(_ browseId: String, params: String? = nil) async throws -> JSON {
+        try await browse(browseId, params: params)
     }
 
     // MARK: Plumbing

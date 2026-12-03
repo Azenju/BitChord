@@ -41,9 +41,8 @@ jobs:
         run: |
           swiftc -typecheck -swift-version 5 \
             ios/Sources/BitChord/Core/*.swift \
-            ios/Sources/BitChord/Player/Lyrics.swift \
             ios/Sources/BitChord/Player/StreamResolver.swift
-      - name: Check the addon protocol and account signing code
+      - name: Check the addon protocol, account signing and lyrics parsers
         run: |
           swiftc -swift-version 5 -o addoncheck \
             ios/Sources/BitChord/Core/*.swift \

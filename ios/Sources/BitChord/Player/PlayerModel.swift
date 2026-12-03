@@ -18,6 +18,11 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var lyrics: [LyricLine] = []
     @Published private(set) var lyricsState: LyricsState = .idle
+    /// Which database the lyrics came from.
+    @Published private(set) var lyricsSource: LyricsSource?
+    /// Translated lines by line id, while translation is on.
+    @Published private(set) var translations: [Int: String] = [:]
+    @Published private(set) var translating = false
     @Published var errorMessage: String?
     @Published var showNowPlaying = false
     @Published var repeatMode: RepeatMode = .off
@@ -46,6 +51,8 @@ final class PlayerModel: ObservableObject {
     /// The account's play report for the current track (Innertube.kt's stats pings).
     private var report: (videoId: String, cpn: String, tracking: InnerTube.PlaybackTracking?)?
     private var lyricsTask: Task<Void, Never>?
+    private var translationTask: Task<Void, Never>?
+    private var lyricsSettingsObserver: NSObjectProtocol?
     private var artworkTask: Task<Void, Never>?
     /// The current artwork, once loaded (the player takes its colours from it).
     @Published private(set) var artworkImage: UIImage?
@@ -57,6 +64,11 @@ final class PlayerModel: ObservableObject {
 
     init() {
         configureAudioSession()
+        lyricsSettingsObserver = NotificationCenter.default.addObserver(
+            forName: LyricsSettings.sourcesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadLyrics() }
+        }
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
             queue: .main
@@ -410,14 +422,66 @@ final class PlayerModel: ObservableObject {
 
     private func loadLyrics(for song: Song) {
         lyricsTask?.cancel()
+        translationTask?.cancel()
         lyrics = []
+        lyricsSource = nil
+        translations = [:]
+        translating = false
         lyricsState = .loading
+        let settings = LyricsSettings.shared
+        let query = LyricsQuery(
+            videoId: song.videoId, title: song.title, artist: song.artist, album: song.album,
+            durationMs: Int((song.durationSeconds ?? 0) * 1000)
+        )
+        let order = settings.order
+        let enabled = settings.enabled
+        let preferWordSync = settings.preferWordSync
         lyricsTask = Task { [weak self] in
-            let lines = await LyricsProvider.fetch(title: song.title, artist: song.artist, duration: song.durationSeconds)
+            let result = await LyricsRepository.lyrics(query, order: order, enabled: enabled, preferWordSync: preferWordSync)
             guard let self, !Task.isCancelled, self.current?.videoId == song.videoId else { return }
-            self.lyrics = lines
-            self.lyricsState = lines.isEmpty ? .empty : .loaded
+            self.lyrics = result?.lines ?? []
+            self.lyricsSource = result?.source
+            self.lyricsState = self.lyrics.isEmpty ? .empty : .loaded
+            if LyricsSettings.shared.autoTranslate { self.translateLyrics() }
         }
+    }
+
+    /// Reloads the lyrics after the sources changed in Settings.
+    func reloadLyrics() {
+        if let song = current { loadLyrics(for: song) }
+    }
+
+    /// Translates the current lyrics into the language chosen in Settings.
+    func translateLyrics() {
+        translationTask?.cancel()
+        translations = [:]
+        let target = LyricsSettings.shared.translationLanguage
+        guard !target.isEmpty, !lyrics.isEmpty, let videoId = current?.videoId else { translating = false; return }
+        translating = true
+        let lines = lyrics
+        translationTask = Task { [weak self] in
+            let answer = await LyricsTranslation.translate(lines, to: target)
+            guard let self, !Task.isCancelled, self.current?.videoId == videoId else { return }
+            self.translating = false
+            if let answer {
+                self.translations = answer.texts
+            } else {
+                Navigator.shared.show("Pas de traduction pour ces paroles")
+            }
+        }
+    }
+
+    func clearTranslation() {
+        translationTask?.cancel()
+        translations = [:]
+        translating = false
+    }
+
+    /// The playhead read straight off AVPlayer, for drawing the word sweep
+    /// every frame (the published position only moves four times a second).
+    var livePosition: Double {
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? seconds : position
     }
 
     // MARK: Observers

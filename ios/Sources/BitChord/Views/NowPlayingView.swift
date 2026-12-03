@@ -135,21 +135,16 @@ struct NowPlayingView: View {
         }
     }
 
-    /// The line being sung, under the title; tapping it opens the lyrics.
+    /// The line being sung, under the title, lit as it is sung; tapping it opens the lyrics.
     @ViewBuilder private var lyricPreview: some View {
-        let line = player.lyrics.last { $0.time <= player.position + 0.3 }?.text ?? ""
-        if player.lyricsState == .loaded, !line.isEmpty {
+        if player.lyricsState == .loaded, LyricsSettings.shared.showPreview,
+           player.lyrics.contains(where: { $0.timeMs > 0 }) {
             Button { withAnimation(.spring(duration: 0.4)) { panel = .lyrics } } label: {
                 HStack(spacing: 6) {
-                    Text(line)
-                        .font(.system(size: 16, weight: .semibold))
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
+                    LyricStrip()
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).opacity(0.7)
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(.white.opacity(0.9))
-                .animation(.easeInOut(duration: 0.25), value: line)
             }
             .buttonStyle(.plain)
         } else {
@@ -415,51 +410,6 @@ struct Scrubber: View {
                         .lineLimit(1)
                         .padding(.horizontal, 60)
                 }
-            }
-        }
-    }
-}
-
-private struct LyricsPanel: View {
-    @EnvironmentObject private var player: PlayerModel
-
-    private var activeLine: Int {
-        player.lyrics.last { $0.time <= player.position + 0.3 }?.id ?? -1
-    }
-
-    var body: some View {
-        switch player.lyricsState {
-        case .loading, .idle:
-            ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .empty:
-            Text("Pas de paroles synchronisées pour ce titre.")
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .loaded:
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 24) {
-                        ForEach(player.lyrics) { line in
-                            let active = line.id == activeLine
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.system(size: 32, weight: .heavy))
-                                .tracking(-0.6)
-                                .foregroundStyle(.white.opacity(active ? 1 : 0.3))
-                                .blur(radius: active ? 0 : 1.2)
-                                .scaleEffect(active ? 1 : 0.97, anchor: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .animation(.spring(duration: 0.5), value: active)
-                                .id(line.id)
-                                .onTapGesture { player.seek(to: line.time) }
-                        }
-                    }
-                    .padding(.vertical, 160)
-                }
-                .mask(LinearGradient(colors: [.clear, .black, .black, .clear], startPoint: .top, endPoint: .bottom))
-                .onChange(of: activeLine) { _, line in
-                    withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.35)) }
-                }
-                .onAppear { proxy.scrollTo(activeLine, anchor: UnitPoint(x: 0, y: 0.35)) }
             }
         }
     }

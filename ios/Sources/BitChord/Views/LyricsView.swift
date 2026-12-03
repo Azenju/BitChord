@@ -1,0 +1,528 @@
+import SwiftUI
+
+// The lyrics panel, drawn the way the Android app draws it (PlayerLyrics.kt,
+// after Apple Music): every word lights from left to right over its own
+// syllables, rises a little as it is sung and settles once past; a note held
+// long enough swells letter by letter with a glow; lines away from the sung
+// one are dimmed, shrunk and blurred; breaks are counted out with three dots.
+
+enum LyricStyle {
+    static let size: CGFloat = 34
+    static let font = Font.system(size: 34, weight: .bold)
+    static let backingSize: CGFloat = 23
+    static let backingFont = Font.system(size: 23, weight: .bold)
+    static let translationFont = Font.system(size: 20, weight: .semibold)
+    /// The not-yet-sung part of the line being sung.
+    static let unsung = 0.45
+    /// Lines other than the one being sung.
+    static let inactive = 0.38
+    /// How far a word rises at full lift, in points.
+    static let rise: CGFloat = 3
+    /// The soft edge of the sweep, in points.
+    static let feather: CGFloat = 30
+    static let glow = 0.62
+    /// Blur per line of distance from the sung one.
+    static let falloff: [CGFloat] = [0, 1, 1, 1.7, 2.4]
+
+    static func blur(_ distance: Int) -> CGFloat {
+        let step = min(abs(distance), falloff.count - 1)
+        return falloff[step]
+    }
+
+    /// Settles every row together, as LYRIC_SETTLE_MS does.
+    static let settle = Animation.spring(duration: 0.4, bounce: 0.1)
+}
+
+/// Which line is being sung: the last one whose stamp has passed.
+enum LyricCursor {
+    static func index(_ lines: [LyricLine], atMs position: Double) -> Int {
+        var found = -1
+        for (index, line) in lines.enumerated() {
+            if Double(line.timeMs) <= position { found = index } else { break }
+        }
+        return found
+    }
+
+    /// Lines move on a little before their stamp, so the eye arrives in time.
+    static let leadMs = 350.0
+}
+
+struct LyricsPanel: View {
+    @EnvironmentObject private var player: PlayerModel
+    @ObservedObject private var settings = LyricsSettings.shared
+    /// While the listener scrolls, the panel stops following the song.
+    @State private var browsingUntil = Date.distantPast
+
+    private var active: Int {
+        LyricCursor.index(player.lyrics, atMs: player.position * 1000 + LyricCursor.leadMs)
+    }
+
+    var body: some View {
+        switch player.lyricsState {
+        case .loading, .idle:
+            LyricsSkeleton()
+        case .empty:
+            VStack(spacing: 10) {
+                Image(systemName: "quote.bubble").font(.system(size: 30))
+                Text("Pas de paroles pour ce titre.")
+            }
+            .foregroundStyle(.white.opacity(0.6))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .loaded:
+            lyricsList
+        }
+    }
+
+    private var lyricsList: some View {
+        let lines = player.lyrics
+        let current = active
+        return ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                        LyricRow(
+                            line: line,
+                            distance: index - current,
+                            gapEndMs: index + 1 < lines.count ? lines[index + 1].timeMs : line.timeMs + 4_000,
+                            translation: player.translations[line.id],
+                            blurInactive: settings.blurInactive
+                        )
+                        .id(line.id)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            browsingUntil = .distantPast
+                            player.seek(to: line.time)
+                        }
+                    }
+                }
+                .padding(.top, 140)
+                .padding(.bottom, 320)
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in
+                browsingUntil = Date().addingTimeInterval(3)
+            })
+            .mask(LinearGradient(stops: [
+                .init(color: .clear, location: 0), .init(color: .black, location: 0.08),
+                .init(color: .black, location: 0.82), .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom))
+            .onChange(of: current) { _, index in
+                guard Date() > browsingUntil, lines.indices.contains(index) else { return }
+                withAnimation(.spring(duration: 0.55, bounce: 0.08)) {
+                    proxy.scrollTo(lines[index].id, anchor: UnitPoint(x: 0.5, y: 0.22))
+                }
+            }
+            .onAppear {
+                if lines.indices.contains(current) {
+                    proxy.scrollTo(lines[current].id, anchor: UnitPoint(x: 0.5, y: 0.22))
+                }
+            }
+            .overlay(alignment: .bottomTrailing) { footer }
+        }
+    }
+
+    /// Where the lyrics came from, and the translate switch.
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if let source = player.lyricsSource {
+                Text(source.label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            Spacer()
+            if player.translating {
+                ProgressView().tint(.white).scaleEffect(0.8)
+            }
+            GlassCircleButton(systemImage: "character.bubble", size: 38, glyph: 16,
+                              active: settings.autoTranslate) {
+                settings.autoTranslate.toggle()
+                if settings.autoTranslate { player.translateLyrics() } else { player.clearTranslation() }
+            }
+        }
+        .padding(.bottom, 6)
+    }
+}
+
+/// One line of the panel: the lead, its backing vocal, its translation.
+private struct LyricRow: View {
+    let line: LyricLine
+    /// Lines away from the sung one; 0 is the sung one.
+    let distance: Int
+    let gapEndMs: Int
+    let translation: String?
+    let blurInactive: Bool
+    @EnvironmentObject private var player: PlayerModel
+
+    private var isActive: Bool { distance == 0 }
+    private var trailing: Bool { line.alignment == .end }
+    private var alignment: Alignment { trailing ? .trailing : .leading }
+
+    var body: some View {
+        Group {
+            if line.isGap {
+                gap
+            } else {
+                content
+                    .padding(.bottom, 30)
+                    .padding(trailing ? .leading : .trailing, 44)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: alignment)
+        .scaleEffect(isActive ? 1 : 0.98, anchor: trailing ? .trailing : .leading)
+        .blur(radius: blurInactive && !isActive ? LyricStyle.blur(distance) : 0)
+        .animation(LyricStyle.settle, value: isActive)
+        .animation(LyricStyle.settle, value: distance)
+    }
+
+    @ViewBuilder private var gap: some View {
+        if isActive {
+            GapDots(startMs: line.timeMs, endMs: gapEndMs)
+                .frame(height: 40)
+                .padding(.bottom, 30)
+                .transition(.scale(scale: 0.6, anchor: .leading).combined(with: .opacity))
+        } else {
+            Color.clear.frame(height: 0)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 8) {
+            if isActive {
+                TimelineView(.animation(minimumInterval: nil, paused: !player.isPlaying)) { _ in
+                    let now = player.livePosition * 1000
+                    VStack(alignment: trailing ? .trailing : .leading, spacing: 6) {
+                        SungLine(line: line, positionMs: now, font: LyricStyle.font, size: LyricStyle.size,
+                                 trailing: trailing)
+                        if let backing = line.backing {
+                            SungLine(line: backing, positionMs: now, font: LyricStyle.backingFont,
+                                     size: LyricStyle.backingSize, trailing: trailing)
+                                .opacity(0.72)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
+                }
+            } else {
+                Text(line.text)
+                    .font(LyricStyle.font)
+                    .tracking(-0.5)
+                    .multilineTextAlignment(trailing ? .trailing : .leading)
+                    .foregroundStyle(.white.opacity(LyricStyle.inactive))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let translation {
+                Text(translation)
+                    .font(LyricStyle.translationFont)
+                    .multilineTextAlignment(trailing ? .trailing : .leading)
+                    .foregroundStyle(.white.opacity(isActive ? 0.85 : 0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// The line being sung, drawn at `positionMs`.
+struct SungLine: View {
+    let line: LyricLine
+    let positionMs: Double
+    let font: Font
+    let size: CGFloat
+    var trailing = false
+
+    var body: some View {
+        if line.words.isEmpty {
+            // Line-synced: the whole line lights at its stamp.
+            Text(line.text)
+                .font(font)
+                .tracking(-0.5)
+                .multilineTextAlignment(trailing ? .trailing : .leading)
+                .foregroundStyle(.white.opacity(positionMs >= Double(line.timeMs) ? 1 : LyricStyle.unsung))
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            WordFlow(spacing: size * 0.27, lineSpacing: size * 0.12, trailing: trailing) {
+                ForEach(Array(line.words.enumerated()), id: \.offset) { index, word in
+                    SungWord(word: word, positionMs: positionMs, lift: line.wordLift(index, at: positionMs),
+                             font: font, size: size)
+                }
+            }
+        }
+    }
+}
+
+/// One word: unsung underneath, lit on top up to where the singing is.
+private struct SungWord: View {
+    let word: LyricWord
+    let positionMs: Double
+    let lift: Double
+    let font: Font
+    let size: CGFloat
+
+    var body: some View {
+        let sung = word.charsSung(at: positionMs)
+        if word.canGrow && positionMs >= Double(word.startMs) {
+            GrowingLetters(word: word, positionMs: positionMs, sung: sung, font: font, size: size)
+        } else {
+            let progress = word.length > 0 ? sung / Double(word.length) : 1
+            Text(word.text)
+                .font(font)
+                .tracking(-0.5)
+                .foregroundStyle(.white.opacity(LyricStyle.unsung))
+                .overlay {
+                    Text(word.text)
+                        .font(font)
+                        .tracking(-0.5)
+                        .foregroundStyle(.white)
+                        .mask(SweepMask(progress: progress))
+                }
+                .fixedSize()
+                .offset(y: -lift * LyricStyle.rise * size / LyricStyle.size)
+        }
+    }
+}
+
+/// A held note: each letter swells, leans out, lifts and glows in turn.
+private struct GrowingLetters: View {
+    let word: LyricWord
+    let positionMs: Double
+    let sung: Double
+    let font: Font
+    let size: CGFloat
+
+    var body: some View {
+        let growing = GrowingWord(word)
+        let falling = min(max(1 - (positionMs - Double(growing.restsAtMs)) / LyricMotion.riseMs, 0), 1)
+        let settle = LyricMotion.smooth(falling) * LyricMotion.liftHeight(word)
+        HStack(spacing: 0) {
+            ForEach(Array(word.text.enumerated()), id: \.offset) { index, letter in
+                let growth = growing.sample(index, at: positionMs)
+                let lit = min(max(sung - Double(index), 0), 1)
+                Text(String(letter))
+                    .font(font)
+                    .foregroundStyle(.white.opacity(LyricStyle.unsung + (1 - LyricStyle.unsung) * lit))
+                    .shadow(color: .white.opacity(growth.bloom * LyricStyle.glow), radius: 6)
+                    .scaleEffect(growth.scale)
+                    .offset(x: growth.shift * size,
+                            y: -growth.rise * settle * LyricStyle.rise * size / LyricStyle.size)
+            }
+        }
+        .fixedSize()
+    }
+}
+
+/// Lit up to `progress` (0...1) across the view, with a soft edge.
+struct SweepMask: View {
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(geometry.size.width, 1)
+            let feather = min(Double(LyricStyle.feather / width), 0.6)
+            let edge = progress * (1 + feather)
+            let solid = min(max(edge - feather, 0), 1)
+            let clear = min(max(edge, solid), 1)
+            LinearGradient(stops: [
+                .init(color: .white, location: 0),
+                .init(color: .white, location: solid),
+                .init(color: .clear, location: clear),
+                .init(color: .clear, location: 1),
+            ], startPoint: .leading, endPoint: .trailing)
+        }
+    }
+}
+
+/// Words laid out like text: left to right, wrapping, right-aligned for the
+/// second voice of a duet.
+struct WordFlow: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+    var trailing = false
+
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [[(Int, CGSize)]] {
+        var rows: [[(Int, CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (index, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                rows.append([])
+                x = 0
+            }
+            rows[rows.count - 1].append((index, size))
+            x += size.width + spacing
+        }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let laid = rows(width, subviews)
+        let height = laid.reduce(0) { $0 + ($1.map { $0.1.height }.max() ?? 0) } + lineSpacing * CGFloat(max(laid.count - 1, 0))
+        let widest = laid.map { row in row.reduce(0) { $0 + $1.1.width } + spacing * CGFloat(max(row.count - 1, 0)) }.max() ?? 0
+        return CGSize(width: proposal.width ?? widest, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(bounds.width, subviews) {
+            let rowWidth = row.reduce(0) { $0 + $1.1.width } + spacing * CGFloat(max(row.count - 1, 0))
+            let rowHeight = row.map { $0.1.height }.max() ?? 0
+            var x = trailing ? bounds.maxX - rowWidth : bounds.minX
+            for (index, size) in row {
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += rowHeight + lineSpacing
+        }
+    }
+}
+
+/// A break counted out: three dots filling over the silence, breathing.
+private struct GapDots: View {
+    let startMs: Int
+    let endMs: Int
+    @EnvironmentObject private var player: PlayerModel
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: nil, paused: !player.isPlaying)) { _ in
+            let now = player.livePosition * 1000
+            let span = Double(max(endMs - startMs, 1))
+            let progress = min(max((now - Double(startMs)) / span, 0), 1)
+            let breathe = 1 + 0.06 * sin(now / 450)
+            // Folds away over the last half second, as the next line arrives.
+            let closing = min(max((Double(endMs) - now) / 500, 0), 1)
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    let fill = min(max(progress * 3 - Double(index), 0), 1)
+                    Circle()
+                        .fill(.white.opacity(0.25 + 0.75 * fill))
+                        .frame(width: 13, height: 13)
+                }
+            }
+            .scaleEffect((0.76 + 0.24 * closing) * breathe, anchor: .leading)
+            .opacity(0.4 + 0.6 * closing)
+        }
+    }
+}
+
+/// Grey bars while the sources are asked.
+private struct LyricsSkeleton: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 35) {
+            ForEach(0..<3, id: \.self) { block in
+                VStack(alignment: .leading, spacing: 15) {
+                    ForEach(0..<2, id: \.self) { line in
+                        Capsule()
+                            .fill(.white.opacity(pulse ? 0.16 : 0.08))
+                            .frame(width: [260, 190, 230, 150, 240, 200][block * 2 + line], height: 26)
+                    }
+                }
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 140)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulse = true }
+        }
+    }
+}
+
+/// The sung line under the title in the player, lit as it is sung.
+struct LyricStrip: View {
+    @EnvironmentObject private var player: PlayerModel
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { _ in
+            let now = player.livePosition * 1000
+            let index = LyricCursor.index(player.lyrics, atMs: now + 150)
+            let line = player.lyrics.indices.contains(index) ? player.lyrics[index] : nil
+            let text = line?.text ?? ""
+            let progress = line.map { text.isEmpty ? 1 : $0.revealedChars(at: now) / Double(text.count) } ?? 0
+            Text(text.isEmpty ? "♪" : text)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(.white.opacity(0.5))
+                .overlay(alignment: .leading) {
+                    Text(text.isEmpty ? "♪" : text)
+                        .font(.system(size: 16, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(.white)
+                        .mask(SweepMask(progress: line?.isWordSynced == true ? progress : 1))
+                }
+                .id(line?.id ?? -1)
+                .transition(.opacity)
+                .animation(.easeInOut(duration: 0.25), value: line?.id)
+        }
+    }
+}
+
+/// Settings › Paroles: sources (on/off and order), display, translation.
+struct LyricsSettingsView: View {
+    @ObservedObject private var settings = LyricsSettings.shared
+    /// The sources as they were on opening; the lyrics are asked again on
+    /// leaving only if they changed.
+    @State private var opened = ""
+
+    private var snapshot: String {
+        settings.order.map(\.rawValue).joined(separator: ",") + "|"
+            + settings.enabled.map(\.rawValue).sorted().joined(separator: ",") + "|\(settings.preferWordSync)"
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(settings.order) { source in
+                    HStack(spacing: 12) {
+                        Image(systemName: settings.enabled.contains(source) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(settings.enabled.contains(source) ? Theme.accent : .secondary)
+                            .font(.system(size: 20))
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(source.label)
+                                if source.wordSynced {
+                                    Text("MOT À MOT")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .padding(.horizontal, 5).padding(.vertical, 2)
+                                        .background(Theme.accent.opacity(0.18), in: Capsule())
+                                        .foregroundStyle(Theme.accent)
+                                }
+                            }
+                            Text(source.detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { settings.toggle(source) }
+                }
+                .onMove { settings.order.move(fromOffsets: $0, toOffset: $1) }
+            } header: {
+                Text("Sources")
+            } footer: {
+                Text("Toutes sont interrogées en même temps ; la réponse est prise dans cet ordre. Maintiens et glisse pour réordonner.")
+            }
+
+            Section {
+                Toggle("Préférer le mot à mot", isOn: $settings.preferWordSync)
+                Toggle("Flouter les autres lignes", isOn: $settings.blurInactive)
+                Toggle("Ligne en cours sous le titre", isOn: $settings.showPreview)
+            } header: {
+                Text("Affichage")
+            } footer: {
+                Text("« Préférer le mot à mot » continue de chercher une version synchronisée au mot quand la première réponse n'est qu'à la ligne.")
+            }
+
+            Section("Traduction") {
+                Toggle("Traduire les paroles", isOn: $settings.autoTranslate)
+                Picker("Langue", selection: $settings.translationLanguage) {
+                    ForEach(LyricsSettings.languages, id: \.code) { language in
+                        Text(language.name).tag(language.code)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Paroles")
+        .onAppear { opened = snapshot }
+        .onDisappear {
+            if snapshot != opened { NotificationCenter.default.post(name: LyricsSettings.sourcesChanged, object: nil) }
+        }
+    }
+}

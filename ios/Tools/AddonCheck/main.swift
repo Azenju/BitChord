@@ -75,5 +75,44 @@ check(session.authorization(origin: "https://music.youtube.com", now: Date(timeI
       == "SAPISIDHASH 1700000000_2414f9c46405c002165474453cc6d1360afe3e1f", "SAPISIDHASH")
 check(AccountSession(cookie: "YSC=x").sapisid == nil, "no SAPISID")
 
+// Lyrics formats.
+let ttml = """
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><head><metadata>
+<ttm:agent type="person" xml:id="v1"/><ttm:agent type="person" xml:id="v2"/></metadata></head>
+<body><div>
+<p begin="00:10.500" end="00:13.000" ttm:agent="v1"><span begin="00:10.600" end="00:11.000">Hel</span><span begin="00:11.000" end="00:11.400">lo</span> <span begin="00:11.500" end="00:12.000">world,</span> <span ttm:role="x-bg"><span begin="00:12.100" end="00:12.900">(ooh)</span></span></p>
+<p begin="00:20.000" end="00:22.000" ttm:agent="v2"><span begin="00:20.000" end="00:21.000">It&apos;s</span> <span begin="00:21.000" end="00:22.000">me</span></p>
+</div></body></tt>
+"""
+let parsed = TTML.parse(ttml)
+let sungLines = parsed.filter { !$0.isGap }
+check(sungLines.count == 2, "TTML lines: \(sungLines.count)")
+check(sungLines.first?.words.map(\.text) == ["Hello", "world,"], "TTML words: \(sungLines.first?.words.map(\.text) ?? [])")
+check(sungLines.first?.words.first?.syllables.count == 2, "TTML syllables")
+check(sungLines.first?.backing?.text == "(ooh)", "TTML backing vocal")
+check(sungLines.last?.text == "It's me", "TTML entities: \(sungLines.last?.text ?? "")")
+check(sungLines.last?.alignment == .end, "TTML duet side")
+check(parsed.first?.isGap == true, "intro break")
+check(abs((sungLines.first?.words.first?.charsSung(at: 11_000) ?? 0) - 3) < 0.01, "syllable sweep")
+check(TTML.time("1:02.5") == 62_500 && TTML.time("750ms") == 750 && TTML.time("3.2s") == 3_200, "TTML times")
+
+let lrc = LRC.parse("[ar:x]\n[00:12.00][00:45.50]Chorus\n[00:20.10]Verse\n[00:30.00]\n")
+check(lrc.map(\.timeMs) == [0, 12_000, 20_100, 30_000, 45_500], "LRC stamps: \(lrc.map(\.timeMs))")
+let enhanced = EnhancedLRC.parse("[00:01.00]<00:01.00>Hey <00:01.50>you\n[00:03.00]<00:03.00>Bye")
+check(enhanced.first?.words.map(\.text) == ["Hey", "you"] && enhanced.first?.words.last?.endMs == 3_000, "enhanced LRC")
+let karaoke = KaraokeLRC.parse("[1000,2000](1000,500)Hel(1500,500)lo (2000,1000)there")
+check(karaoke.first?.words.map(\.text) == ["Hello", "there"], "karaoke LRC: \(karaoke.first?.words.map(\.text) ?? [])")
+check(ProviderLyrics.parse(#"{"ttml":"<tt><body><p begin=\"1s\" end=\"2s\">Line</p></body></tt>"}"#)?.first?.text == "Line", "unwrap JSON TTML")
+let split = LyricShaping.withBackgroundVocals([LyricLine(timeMs: 0, text: "Go now (go now)")])
+check(split.first?.text == "Go now" && split.first?.backing?.text == "(go now)", "backing split")
+check("Dracula (feat. JENNIE) [Official Video]".forLyricsSearch == "Dracula", "search title")
+check("Song (Live)".forLyricsSearch == "Song (Live)", "keeps version")
+check(LyricsTranslation.splitMarked("a\n\u{E000}0001\u{E001}\nb") == ["a", "b"], "translation markers")
+check(LyricsSource.ordered([.lrclib]).first == .lrcRed && LyricsSource.ordered([.lrclib]).count == LyricsSource.allCases.count, "source order upgrade")
+var growing = LyricWord(startMs: 0, endMs: 2_000, text: "love")
+check(growing.canGrow && GrowingWord(growing).sample(0, at: 400).scale > 1, "held word grows")
+growing.endMs = 300
+check(!growing.canGrow, "quick word does not grow")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

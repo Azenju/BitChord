@@ -66,7 +66,14 @@ struct SettingsView: View {
                 } header: {
                     Text("Lecture")
                 } footer: {
-                    Text("YouTube fournit de l'AAC autour de 128 kbps. Pour du FLAC ou du Hi-Res, ajoute un addon.")
+                    Text("Sans Premium, YouTube plafonne à l'AAC 128 kbps : c'est ce que l'appli prend toujours, le 96 kbps n'est qu'un dernier recours. Pour du FLAC ou du Hi-Res, ajoute un addon.")
+                }
+                Section("Paroles") {
+                    NavigationLink {
+                        LyricsSettingsView()
+                    } label: {
+                        Label("Sources et affichage", systemImage: "quote.bubble")
+                    }
                 }
                 Section("Bibliothèque") {
                     Button("Effacer l'historique d'écoute", role: .destructive) { library.clearHistory() }
@@ -74,7 +81,7 @@ struct SettingsView: View {
                 Section("À propos") {
                     LabeledContent("Version", value: version)
                     Link("Code source (GPLv3)", destination: URL(string: "https://github.com/kushagrasinghx/BitChord")!)
-                    Text("BitChord pour iOS est une réécriture SwiftUI de l'application Android BitChord. Paroles : LRCLIB.")
+                    Text("BitChord pour iOS est une réécriture SwiftUI de l'application Android BitChord. Paroles : lrc.red, BiniLyrics, BetterLyrics, LyricsPlus, Unison, YouTube Music, KuGou et LRCLIB.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

@@ -12,6 +12,9 @@ struct ResolvedStream {
     let client: String
     /// What was picked, for error messages ("itag 140 audio/mp4").
     let format: String
+    /// Audio-only AAC (itag 140, ~128 kbps): the best YouTube gives without
+    /// Premium that AVPlayer can play. Anything else is a fallback.
+    var isBestAudio = false
 }
 
 /// Finds a URL AVPlayer can play for a video id, without NewPipe, PO tokens
@@ -26,15 +29,23 @@ enum StreamResolver {
         using clients: [ClientInfo] = clients
     ) async throws -> ResolvedStream {
         var reasons: [String] = []
+        // A client that only offers the 96 kbps video file is kept in reserve
+        // while the others are asked for the 128 kbps audio-only one.
+        var fallback: ResolvedStream?
         for client in clients where !excluding.contains(client.label) {
             do {
                 let response = try await InnerTube.shared.player(videoId: videoId, client: client)
-                if let stream = stream(from: response, client: client) { return stream }
+                if let stream = stream(from: response, client: client) {
+                    if stream.isBestAudio { return stream }
+                    if fallback == nil { fallback = stream }
+                    continue
+                }
                 reasons.append("\(client.label) : \(explain(response))")
             } catch {
                 reasons.append("\(client.label) : \(error.localizedDescription)")
             }
         }
+        if let fallback { return fallback }
         throw InnerTubeError.noStream(reasons.joined(separator: " ; "))
     }
 
@@ -52,7 +63,7 @@ enum StreamResolver {
             let kbps = (format.int("averageBitrate") ?? format.int("bitrate")).map { " \($0 / 1000) kbps" } ?? ""
             let label = kind == "audio/mp4" ? "AAC\(kbps)" : "AAC ~96 kbps (vidéo)"
             return ResolvedStream(url: url, headers: headers, isHLS: false, client: client.label,
-                                  format: "\(label) · itag \(itag)")
+                                  format: "\(label) · itag \(itag)", isBestAudio: kind == "audio/mp4")
         }
 
         // 1. Audio-only AAC in MP4: what AVPlayer plays natively (not Opus/WebM).
