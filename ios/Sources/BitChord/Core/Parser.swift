@@ -304,25 +304,28 @@ enum Parser {
     /// YouTube pairs with its other version (an official video and its song)
     /// comes back as the song, so it plays as audio straight away.
     static func watchQueue(_ root: JSON, preferAudio: Bool = false) -> [Song] {
-        var replacements: [String: JSON] = [:]
-        if preferAudio {
-            for wrapper in JSONWalk.collect(root, "playlistPanelVideoWrapperRenderer") {
-                let primary = wrapper.o("primaryRenderer")?.o("playlistPanelVideoRenderer")
-                let others = wrapper.a("counterpart").compactMap { $0.o("counterpartRenderer")?.o("playlistPanelVideoRenderer") }
-                guard let primary, let primaryId = primary.s("videoId") else { continue }
-                guard let audio = ([primary] + others).first(where: { musicVideoType($0) == "MUSIC_VIDEO_TYPE_ATV" }) else { continue }
-                replacements[primaryId] = audio
+        // Rows in queue order: a plain row, or a pair (a row and its other
+        // version under "counterpart"), whose halves are read primary first
+        // since a dictionary keeps no order of its own.
+        var rows: [JSON] = []
+        for (name, renderer) in JSONWalk.collectAny(root, ["playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"]) {
+            guard name == "playlistPanelVideoWrapperRenderer" else { rows.append(renderer); continue }
+            let primary = renderer.o("primaryRenderer")?.o("playlistPanelVideoRenderer")
+            let others = renderer.a("counterpart").compactMap { $0.o("counterpartRenderer")?.o("playlistPanelVideoRenderer") }
+            let halves = (primary.map { [$0] } ?? []) + others
+            if preferAudio {
+                // The pair stands in the queue as one row: its audio half where there is one.
+                if let audio = halves.first(where: { musicVideoType($0) == "MUSIC_VIDEO_TYPE_ATV" }) {
+                    rows.append(audio)
+                } else {
+                    rows += halves
+                }
+            } else {
+                rows += halves
             }
         }
         var seen = Set<String>()
-        // "counterpart" holds the other version of each row. Asked for audio, the
-        // pair stands in the queue as one row; otherwise both halves are read.
-        return JSONWalk.collect(root, "playlistPanelVideoRenderer", skipping: preferAudio ? ["counterpart"] : [])
-            .compactMap { found -> Song? in
-                guard let foundId = found.s("videoId") else { return nil }
-                return panelSong(replacements[foundId] ?? found)
-            }
-            .filter { seen.insert($0.videoId).inserted }
+        return rows.compactMap(panelSong).filter { seen.insert($0.videoId).inserted }
     }
 
     private static func musicVideoType(_ renderer: JSON) -> String? {
