@@ -1,102 +1,171 @@
 import SwiftUI
 
-/// Radio: the listener's stations, the account's mixes, and a station for
-/// every artist recently played.
+/// Radio (MixesScreen.kt): YouTube Music's "Mixed for you", laid out as Apple
+/// Music lays out its stations. The named mixes as tiles three across, the
+/// listener's own as a feature carousel, then a shelf per mood.
 struct RadioView: View {
-    @EnvironmentObject private var player: PlayerModel
-    @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var account: AccountStore
-    @State private var mixes: [HomeShelf] = []
+    @State private var state: LoadState = .loading
+    @State private var showLogin = false
 
-    @ObservedObject private var topPicks = TopPicksModel.shared
-
-    /// The two Made for You stations off the Top Picks row; without one, the
-    /// personal station is a radio off the latest track, as on Android.
-    private var stations: [TopPick] {
-        let built = topPicks.picks ?? []
-        var out: [TopPick] = []
-        if let personal = built.first(where: { $0.kind == .personalStation }) {
-            out.append(personal)
-        } else if let seed = library.history.first ?? library.liked.first {
-            out.append(TopPick(kind: .personalStation,
-                               watch: WatchTarget(playlistId: "RDAMVM\(seed.videoId)", videoId: seed.videoId)))
-        }
-        if let discovery = built.first(where: { $0.kind == .discoveryStation }) { out.append(discovery) }
-        return out
-    }
-
-    private var seeds: [Song] {
-        var seen = Set<String>()
-        return (library.history + library.liked).filter { seen.insert($0.artist).inserted }.prefix(20).map { $0 }
-    }
+    private enum LoadState { case loading, failed, loaded(MixSections) }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if seeds.isEmpty {
-                    ContentUnavailableView(
-                        "Aucune station pour l'instant",
-                        systemImage: "dot.radiowaves.left.and.right",
-                        description: Text("Écoute quelques titres : ta station et celles de tes artistes apparaîtront ici.")
-                    )
-                    .padding(.vertical, 40)
+                // Every mix is made from an account's listening: signed out there is only the way in.
+                if !account.isSignedIn {
+                    SignInBanner { showLogin = true }.padding(.vertical, 8)
                 } else {
-                    HStack(spacing: 12) {
-                        ForEach(stations) { pick in
-                            let text = PickText(pick, listenerName: account.session?.name)
-                            Button { TopPickLauncher.open(pick, label: text.title, player: player) } label: {
-                                TopPickCard(pick: pick, text: text)
-                                    .aspectRatio(0.75, contentMode: .fit)
+                    switch state {
+                    case .loading:
+                        FeedSkeleton()
+                    case .failed:
+                        MessageState(message: "Impossible de charger les mix", actionLabel: "Réessayer") {
+                            Task { await load() }
+                        }
+                        .padding(.vertical, 24)
+                    case .loaded(let sections):
+                        if sections.isEmpty {
+                            MessageState(message: "Pas encore de mix. Continuez à écouter et YouTube Music en créera pour vous.")
+                                .padding(.horizontal, Theme.gutter)
+                                .padding(.vertical, 24)
+                        } else {
+                            if !sections.stations.isEmpty { StationGrid(items: sections.stations) }
+                            if !sections.yours.isEmpty { FeatureCarousel(title: "Vos mix", items: sections.yours) }
+                            ForEach(sections.moods, id: \.key) { mood in
+                                ShelfSection(shelf: HomeShelf(title: mood.name, strapline: nil, items: mood.items, isList: false))
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, Theme.gutter)
-                    .padding(.top, 8)
-                    .padding(.bottom, 26)
-                }
-
-                ForEach(mixes) { ShelfSection(shelf: $0) }
-
-                if !seeds.isEmpty {
-                    SectionHeader(title: "Stations de tes artistes")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14, alignment: .top)], spacing: 22) {
-                        ForEach(seeds) { song in
-                            Button { player.startRadio(from: song, source: "Radio \(song.artist)") } label: {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Artwork(url: song.thumbnailURL, cornerRadius: 12)
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .overlay(alignment: .bottomLeading) {
-                                            Image(systemName: "dot.radiowaves.left.and.right")
-                                                .font(.system(size: 13, weight: .bold))
-                                                .foregroundStyle(.white)
-                                                .padding(7)
-                                                .glass(Circle())
-                                                .padding(8)
-                                        }
-                                        .padding(.bottom, 10)
-                                    Text("Radio \(song.artist)").font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                                    Text("D'après « \(song.title) »").font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, Theme.gutter)
                 }
             }
             .padding(.bottom, 16)
         }
         .navigationTitle("Radio")
         .navigationBarTitleDisplayMode(.large)
-        .task(id: account.generation) { await loadMixes() }
+        .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
+        .task(id: account.generation) { await load() }
+        .refreshable { await load() }
         .browseDestinations()
         .miniPlayerInset()
     }
 
-    private func loadMixes() async {
-        guard account.isSignedIn else { mixes = []; return }
-        let page = try? await InnerTube.shared.page(BrowseRoute(browseId: "FEmusic_mixed_for_you", title: "Mixes pour toi"))
-        mixes = page?.shelves ?? []
+    private func load() async {
+        guard account.isSignedIn else { return }
+        if case .loaded = state {} else { state = .loading }
+        do {
+            state = .loaded(MixSections.group(try await InnerTube.shared.mixedForYouKeyed()))
+        } catch {
+            if case .loaded = state {} else { state = .failed }
+        }
+    }
+}
+
+/// The named mixes as square tiles, three across, six on a wide screen.
+private struct StationGrid: View {
+    let items: [ShelfItem]
+
+    var body: some View {
+        let columns = UIDevice.current.userInterfaceIdiom == .pad ? 6 : 3
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
+            ForEach(items) { item in
+                ShelfItemButton(item: item) { StationTile(item: item) }
+            }
+        }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.bottom, 26)
+    }
+}
+
+/// One named mix as a station (StationTile): its artwork blurred down to
+/// colour alone, the BitChord mark in the room above its name.
+private struct StationTile: View {
+    let item: ShelfItem
+
+    var body: some View {
+        ZStack {
+            Theme.surfaceVariant
+            AsyncImage(url: item.thumbnailURL) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFill()
+                        .scaleEffect(1.5)
+                        .blur(radius: 24)
+                } else { Color.clear }
+            }
+            Color.black.opacity(0.18)
+            VStack(spacing: 0) {
+                GeometryReader { geo in
+                    BitChordLogo()
+                        .fill(.white)
+                        .frame(width: geo.size.width * 0.42, height: geo.size.width * 0.42 / BitChordLogo.aspect)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Text(item.title)
+                    .font(Typo.labelMedium.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 9)
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.06), lineWidth: 0.5))
+    }
+}
+
+/// The listener's own mixes, a size up from Home's cards, each captioned on a
+/// band tinted from its own artwork (FeatureCarousel).
+private struct FeatureCarousel: View {
+    let title: String
+    let items: [ShelfItem]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: title)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(items) { item in
+                        ShelfItemButton(item: item) { FeatureCard(item: item) }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, Theme.gutter, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+        }
+        .padding(.bottom, 26)
+    }
+}
+
+private struct FeatureCard: View {
+    let item: ShelfItem
+    @State private var palette = ArtPalette.fallback
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Artwork(url: item.thumbnailURL, cornerRadius: 0)
+                .aspectRatio(1, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(Typo.titleMedium)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                // Two lines held even when short, so every card stands the same height.
+                Text(item.subtitle)
+                    .font(Typo.bodyMedium)
+                    .foregroundStyle(palette.accent)
+                    .lineLimit(2, reservesSpace: true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .frame(width: 240)
+        .background(palette.base)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.06), lineWidth: 0.5))
+        .task(id: item.thumbnailURL) { palette = await ArtPalette.load(item.thumbnailURL) }
     }
 }
