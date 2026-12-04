@@ -390,11 +390,11 @@ struct NowPlayingView: View {
             }
     }
 
-    /// The page pulled down by its top (header, handle, the title over the
-    /// lyrics and the queue): let go far enough and it closes.
+    /// The page pulled down anywhere but on the sliders and the scrolling
+    /// lyrics and queue: let go far enough and it closes.
     private var pullDown: some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
-            .onChanged { pull.track($0) }
+            .onChanged { if !scrubbing { pull.track($0) } }
             .onEnded { pull.release($0, close: { dismiss() }) }
     }
 
@@ -536,24 +536,27 @@ struct NowPlayingView: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
+            // Pulled down anywhere but on the two sliders, the page closes (PlayerCover).
             if panel == .artwork {
                 titleRow
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.portraitSpace)).maxY } action: {
                         if abs(titleBottom - $0) > 1 { titleBottom = $0 }
                     }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(pullDown)
                     .padding(.bottom, 10)
-                lyricPreview.padding(.bottom, 8)
+                lyricPreview.contentShape(Rectangle()).simultaneousGesture(pullDown).padding(.bottom, 8)
             }
             Scrubber(duration: player.duration, label: qualityLabel,
                      showsTotal: showTotalDuration, onSeek: { player.seek(to: $0) },
                      onScrubbing: { scrubbing = $0 })
-            transport.padding(.vertical, 8)
+            transport.contentShape(Rectangle()).simultaneousGesture(pullDown).padding(.vertical, 8)
             if !hideVolumeBar {
                 VolumeSlider().frame(height: 32).padding(.bottom, 14)
             } else {
                 Color.clear.frame(height: 10)
             }
-            actionRow
+            actionRow.contentShape(Rectangle()).simultaneousGesture(pullDown)
         }
     }
 
