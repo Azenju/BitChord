@@ -37,7 +37,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     var rows: [SettingsRowID] {
         switch self {
         case .playback: return [.loudness, .loudnessSpeaker, .crossfade, .skipSilence, .spatialAudio, .equalizer]
-        case .content: return [.preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
+        case .content: return [.recommendations, .preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
         case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .nativeTabBar, .glassPerformance,
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
                                   .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
@@ -55,7 +55,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 /// One row, with the words the search field finds it by (row(title, keywords…)).
 enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker, crossfade, skipSilence, spatialAudio, equalizer
-    case preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
+    case recommendations, preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
     case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, nativeTabBar, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
     case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
@@ -76,6 +76,8 @@ enum SettingsRowID: String, Identifiable {
         case .skipSilence: return ["Ignorer les silences", "silence", "blanc", "pause"]
         case .spatialAudio: return ["Audio spatial", "spatial", "airpods", "dolby", "stéréo", "immersif"]
         case .equalizer: return ["Égaliseur", "eq", "basses", "aigus", "balance", "préréglage"]
+        case .recommendations: return ["Recommandations personnalisées", "recommandations", "algorithme", "découverte",
+                                       "familier", "profil", "radio", "pas intéressé", "bloquer", "artiste", "pourquoi"]
         case .preferMusicOnly: return ["Version musicale seule", "vidéo", "audio", "clip", "convertir", "titre"]
         case .hideRecents: return ["Masquer Récents", "récents", "historique", "accueil", "home"]
         case .hideHomeVideos: return ["Masquer les vidéos de l'accueil", "vidéo", "clip", "accueil", "home"]
@@ -349,6 +351,7 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
     @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
+    @AppStorage(TasteSettings.enabledKey) private var recsEnabled = false
     @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
     @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
     @AppStorage(AppPrefs.fullBleedArtwork) private var fullBleedArtwork = true
@@ -383,6 +386,14 @@ struct SettingsRowView: View {
 
     var body: some View {
         switch row {
+        case .recommendations:
+            NavigationLink {
+                RecommendationsPage()
+            } label: {
+                SettingsLabel(icon: "wand.and.stars", title: "Recommandations personnalisées",
+                              subtitle: "La radio apprend de vos écoutes",
+                              value: recsEnabled ? "Activées" : "Désactivées")
+            }
         case .loudness:
             SettingsToggle(icon: "speaker.wave.2", title: "Normalisation du volume",
                            subtitle: "Ramène chaque titre à la même intensité sonore", isOn: $loudness)

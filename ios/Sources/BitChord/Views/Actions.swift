@@ -18,6 +18,8 @@ final class Navigator: ObservableObject {
         let id = UUID()
         let song: Song
         let fromPlayer: Bool
+        /// "Pourquoi ce titre ?" rather than the track's information.
+        var why = false
     }
 
     @Published var request: BrowseRoute?
@@ -145,6 +147,12 @@ struct PlaylistPickerSheet: View {
 
     private var ids: [String] { target.songs.map(\.videoId) }
 
+    /// A track or two filed by hand says something; a whole album copied over does not.
+    private func learnPlaylisted() {
+        guard target.songs.count <= 3 else { return }
+        for song in target.songs { TasteProfile.shared.learn(.playlisted, song: song) }
+    }
+
     private func load() async {
         defer { loading = false }
         do {
@@ -157,6 +165,7 @@ struct PlaylistPickerSheet: View {
     private func add(to item: ShelfItem) {
         guard let id = item.browseId else { return }
         let songs = ids
+        learnPlaylisted()
         dismiss()
         Navigator.shared.perform("Ajouté à « \(item.title) »") {
             try await InnerTube.shared.addToPlaylist(id, videoIds: songs)
@@ -167,6 +176,7 @@ struct PlaylistPickerSheet: View {
         let name = newName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         let songs = ids
+        learnPlaylisted()
         dismiss()
         Navigator.shared.perform("Playlist « \(name) » créée") {
             _ = try await InnerTube.shared.createPlaylist(title: name, videoIds: songs)

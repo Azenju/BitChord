@@ -46,6 +46,7 @@ struct SongMenuItems: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountStore.shared
     @Environment(\.inPlayer) private var inPlayer
+    @AppStorage(TasteSettings.enabledKey) private var recsEnabled = false
 
     /// The track menu (SongActionsMenu.kt), in its order: the rating and
     /// Share as tiles, then playlists, then where the track goes next, then
@@ -72,6 +73,7 @@ struct SongMenuItems: View {
             }
             if account.isSignedIn {
                 Button {
+                    TasteProfile.shared.learn(.notInterested, song: song)
                     Navigator.shared.perform("Noté « Je n'aime pas »") {
                         try await InnerTube.shared.rate(videoId: song.videoId, .dislike)
                     }
@@ -96,6 +98,25 @@ struct SongMenuItems: View {
                         }
                     } label: { Label("Retirer de cette playlist", systemImage: "text.badge.minus") }
                 }
+            }
+        }
+        if recsEnabled {
+            // "Recommandations personnalisées" (TasteProfile).
+            Section {
+                Button {
+                    TasteProfile.shared.learn(.notInterested, song: song)
+                    if player.current?.videoId == song.videoId { player.next() }
+                    Navigator.shared.show("Ce titre ne vous sera plus proposé")
+                } label: { Label("Pas intéressé", systemImage: "hand.thumbsdown") }
+                if !song.artist.isEmpty {
+                    Button {
+                        TasteProfile.shared.block(song)
+                        Navigator.shared.show("« \(song.artist) » ne sera plus recommandé")
+                    } label: { Label("Ne plus recommander cet artiste", systemImage: "person.crop.circle.badge.xmark") }
+                }
+                Button {
+                    Navigator.shared.songInfo = .init(song: song, fromPlayer: inPlayer, why: true)
+                } label: { Label("Pourquoi ce titre ?", systemImage: "questionmark.circle") }
             }
         }
         Section {

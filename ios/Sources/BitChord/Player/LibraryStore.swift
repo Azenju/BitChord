@@ -51,6 +51,7 @@ final class LibraryStore: ObservableObject {
         let nowLiked = !isLiked(song)
         if nowLiked {
             liked.insert(song, at: 0)
+            TasteProfile.shared.learn(.liked, song: song)
         } else {
             liked.removeAll { $0.videoId == song.videoId }
         }

@@ -129,6 +129,7 @@ final class PlayerModel: ObservableObject {
             MainActor.assumeIsolated { self?.reloadLyrics() }
         }
         observePlayer()
+        observeVolume()
         // Headphones in or out: normalisation may be off on the phone's speaker.
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
@@ -158,6 +159,7 @@ final class PlayerModel: ObservableObject {
         guard songs.indices.contains(startAt) else { return }
         playingFrom = source
         resetAutoplay()
+        resetMood()
         userQueuedIds = []
         shuffleEnabled = false
         unshuffledUpNext = nil
@@ -179,6 +181,7 @@ final class PlayerModel: ObservableObject {
         guard !refusedByHost else { return }
         defer { localIntent() }
         radioRequest += 1
+        if source == SearchView.sourceLabel { learnTaste(.searched, song) }
         let upcoming = index + 1 <= queue.count
             ? queue[(index + 1)...].filter { userQueuedIds.contains($0.videoId) }
             : []
@@ -194,9 +197,11 @@ final class PlayerModel: ObservableObject {
         radioRequest += 1
         let request = radioRequest
         let musicOnly = musicOnlyActive
+        let taste = tasteRequest(seed: song)
         Task { [weak self] in
             let related = (try? await Self.loadAutoplayTracks(existing: [song], seedSong: song,
-                                                               limit: Self.initialRadioTracks, musicOnly: musicOnly)) ?? []
+                                                               limit: Self.initialRadioTracks, musicOnly: musicOnly,
+                                                               taste: taste)) ?? []
             guard let self, request == self.radioRequest else { return }
             guard !related.isEmpty else {
                 Navigator.shared.show("Impossible de charger ces titres")
@@ -401,6 +406,7 @@ final class PlayerModel: ObservableObject {
         guard !refusedByHost else { return }
         defer { localIntent() }
         for offset in Set(offsets).sorted(by: >) where queue.indices.contains(offset) && offset != index {
+            learnTaste(.removed, queue[offset])
             queue.remove(at: offset)
             if offset < index { index -= 1 }
         }
@@ -410,6 +416,7 @@ final class PlayerModel: ObservableObject {
         guard !refusedByHost else { return }
         defer { localIntent() }
         guard queue.indices.contains(offset), offset != index else { return }
+        learnTaste(.removed, queue[offset])
         queue.remove(at: offset)
         if offset < index { index -= 1 }
     }
@@ -470,10 +477,14 @@ final class PlayerModel: ObservableObject {
         guard !refusedByHost else { return }
         defer { localIntent() }
         if position > 3 || index == 0 {
+            if position > 10 { noteReplay() }
             seek(to: 0)
         } else {
+            // Going back is wanting the last one again, not turning this one down.
+            tasteTrack?.backward = true
             index -= 1
             loadCurrent()
+            if learning { noteReplay() }
         }
     }
 
@@ -482,6 +493,7 @@ final class PlayerModel: ObservableObject {
         defer { localIntent() }
         // A seek is the listener's own: the fading track gets out of the way.
         endCrossfade()
+        if seconds > 1, seconds < position - 5 { noteSeekBack() }
         position = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlayingInfo()
@@ -536,6 +548,7 @@ final class PlayerModel: ObservableObject {
 
     private func loadCurrent() {
         guard let song = current else { return }
+        concludeTaste(before: song)
         // A skip, a new queue, anything but the crossfade's own handoff: the
         // track still fading out stops (CrossfadeController.onSkipRequested).
         if !crossfadeHandoff { endCrossfade() }
@@ -884,11 +897,162 @@ final class PlayerModel: ObservableObject {
         // In a party only the host moves on; everyone else follows it.
         if ListenTogether.shared.inParty && !ListenTogether.shared.isHost { return }
         if repeatMode == .one {
+            noteLoop()
             seek(to: 0)
             player.play()
         } else {
+            tasteTrack?.ended = true
             next()
         }
+    }
+
+    // MARK: Taste ("Recommandations personnalisées", TasteProfile)
+
+    /// The track being learned from: how long it has been heard, and what was
+    /// done with it. Each signal counts once a track.
+    private struct TasteTrack {
+        var song: Song
+        var heard: Double = 0
+        var ended = false
+        var replayed = false
+        var seekedBack = false
+        var louder = false
+        /// Left for the track before it (Previous).
+        var backward = false
+    }
+    private var tasteTrack: TasteTrack?
+    /// Tracks skipped one after another; three and the station changes mood.
+    private var skipStreak: [Song] = []
+    /// The artists of those skips: the station leans away from them for the session.
+    private var moodAvoid: Set<String> = []
+    private var volumeObservation: NSKeyValueObservation?
+    private var lastVolume: Float = 0
+
+    /// Learning stays off in a party: what plays there is not only the listener's.
+    private var learning: Bool { TasteSettings.enabled && !ListenTogether.shared.inParty }
+
+    func learnTaste(_ signal: TasteSignal, _ song: Song) {
+        guard learning else { return }
+        TasteProfile.shared.learn(signal, song: song, context: signal.isListening ? listeningContext : nil)
+    }
+
+    private var listeningContext: ListeningContext {
+        ListeningContext.at(Date(), route: Self.currentRoute())
+    }
+
+    private static func currentRoute() -> ListeningRoute {
+        guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType else { return .other }
+        switch port {
+        case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return .headphones
+        case .builtInSpeaker, .builtInReceiver, .airPlay: return .speaker
+        case .carAudio: return .car
+        default: return .other
+        }
+    }
+
+    /// What the station is asked for, while the option is on.
+    private func tasteRequest(seed: Song) -> TasteRequest? {
+        guard learning else { return nil }
+        return TasteRequest(context: listeningContext, avoidArtists: moodAvoid, seedTitle: seed.title)
+    }
+
+    /// The track that stops, judged as it stops: heard through, or skipped
+    /// early or late. Another cut of the same recording (the music-only
+    /// switch, a retry) is still the same listen.
+    private func concludeTaste(before song: Song) {
+        if var track = tasteTrack, !track.ended, QueueBuilder.isSameRecording(track.song, song) {
+            track.song = song
+            tasteTrack = track
+            return
+        }
+        let finished = tasteTrack
+        tasteTrack = TasteTrack(song: song)
+        guard let finished, learning else { return }
+        let length = duration > 0 ? duration : (finished.song.durationSeconds ?? 0)
+        let heard = finished.heard
+        let signal: TasteSignal?
+        if finished.ended || (length > 0 && heard >= length * 0.9) {
+            signal = .completed
+        } else if heard < 1 {
+            // Never really started (a failed load, a fast flick through): says nothing.
+            signal = nil
+        } else if heard < 10 {
+            signal = .skippedEarly
+        } else if heard < 30 {
+            signal = .skippedLate
+        } else if length > 0 && heard >= length * 0.6 {
+            signal = .completed
+        } else {
+            signal = nil
+        }
+        if finished.backward, signal != .completed { return }
+        if let signal { learnTaste(signal, finished.song) }
+        switch signal {
+        case .skippedEarly?, .skippedLate?: skipStreak.append(finished.song)
+        case .completed?: skipStreak = []
+        default: break
+        }
+        if skipStreak.count >= 3 { changeMood() }
+    }
+
+    /// Three skips in a row: those artists are set aside for the session and
+    /// what the station had queued is asked for again, in the new mood.
+    private func changeMood() {
+        let skipped = skipStreak
+        skipStreak = []
+        for song in skipped { moodAvoid.formUnion(TasteProfile.artistKeys(song)) }
+        guard autoplay, index + 1 < queue.count else { return }
+        let upcoming = Array(queue[(index + 1)...])
+        let dropped = upcoming.filter { autoplayIds.contains($0.videoId) }
+        guard !dropped.isEmpty else { return }
+        queue = Array(queue[...index]) + upcoming.filter { !autoplayIds.contains($0.videoId) }
+        autoplayIds.subtract(dropped.map(\.videoId))
+        autoplayTask?.cancel()
+        autoplayTask = nil
+        autoplaySeed = nil
+        Navigator.shared.show("On change d'ambiance")
+    }
+
+    private func resetMood() {
+        skipStreak = []
+        moodAvoid = []
+    }
+
+    private func noteReplay() {
+        guard let track = tasteTrack, !track.replayed else { return }
+        tasteTrack?.replayed = true
+        learnTaste(.replayed, track.song)
+    }
+
+    /// Repeat-one came round: one more listen, and a replay the first time.
+    private func noteLoop() {
+        guard let track = tasteTrack else { return }
+        learnTaste(.completed, track.song)
+        tasteTrack?.heard = 0
+        noteReplay()
+    }
+
+    private func noteSeekBack() {
+        guard let track = tasteTrack, !track.seekedBack else { return }
+        tasteTrack?.seekedBack = true
+        learnTaste(.seekedBack, track.song)
+    }
+
+    /// Turned up while it plays: a little in its favour, once a track.
+    private func observeVolume() {
+        let session = AVAudioSession.sharedInstance()
+        lastVolume = session.outputVolume
+        volumeObservation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let volume = change.newValue else { return }
+            Task { @MainActor in self?.volumeChanged(volume) }
+        }
+    }
+
+    private func volumeChanged(_ volume: Float) {
+        defer { lastVolume = volume }
+        guard volume > lastVolume + 0.01, isPlaying, let track = tasteTrack, !track.louder else { return }
+        tasteTrack?.louder = true
+        learnTaste(.louder, track.song)
     }
 
     // MARK: AutoPlay (Autoplay.kt, PlaybackService.loadAutoplayForCurrentTrack)
@@ -902,9 +1066,11 @@ final class PlayerModel: ObservableObject {
     /// music video plays on with music videos, as YouTube Music does, unless
     /// "Version musicale seule" would only convert them again (`musicOnly`).
     nonisolated static func loadAutoplayTracks(existing: [Song], seedSong: Song, limit: Int,
-                                               musicOnly: Bool) async throws -> [Song] {
+                                               musicOnly: Bool, taste: TasteRequest? = nil) async throws -> [Song] {
         let videos = seedSong.isVideo && !musicOnly
-        let related = try await InnerTube.shared.radio(videoId: seedSong.videoId, preferVideo: videos)
+        var related = try await InnerTube.shared.radio(videoId: seedSong.videoId, preferVideo: videos)
+        // "Recommandations personnalisées": the same station, in the listener's order.
+        if let taste { related = TasteProfile.shared.rerank(related, taste) }
         return QueueBuilder.extend(existing, related, limit: limit, preferVideos: videos)
     }
 
@@ -951,7 +1117,8 @@ final class PlayerModel: ObservableObject {
                 let at = model.index - seedBack
                 let seedSong = seedBack == 0 || at < 0 ? current : model.queue[at]
                 let resolved = (try? await Self.loadAutoplayTracks(existing: existing, seedSong: seedSong, limit: remaining,
-                                                                   musicOnly: model.musicOnlyActive)) ?? []
+                                                                   musicOnly: model.musicOnlyActive,
+                                                                   taste: model.tasteRequest(seed: seedSong))) ?? []
                 guard !Task.isCancelled, let latest = self, latest.autoplayStillFor(current) else { return }
                 if !resolved.isEmpty {
                     // The queue may have changed while the request was out.
@@ -1242,6 +1409,7 @@ final class PlayerModel: ObservableObject {
     /// queue moves on to a fresh player, which becomes `player`.
     private func beginCrossfade(into target: Int, length: Double) {
         let fading = player
+        tasteTrack?.ended = true
         releaseObservers(of: fading)
         outgoing = fading
         outgoingGain = fading.volume
@@ -1352,7 +1520,12 @@ final class PlayerModel: ObservableObject {
             Scrobbler.shared.onSample(song, durationSeconds: Int(max(duration, song.durationSeconds ?? 0)))
         }
         let seconds = time.seconds
-        if seconds.isFinite { position = seconds }
+        if seconds.isFinite {
+            // Time actually heard, not where the playhead was dragged to.
+            let step = seconds - position
+            if player.timeControlStatus == .playing, step > 0, step < 1.5 { tasteTrack?.heard += step }
+            position = seconds
+        }
         if let itemDuration = player.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0,
            abs(itemDuration - duration) > 0.5 {
             duration = itemDuration

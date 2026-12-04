@@ -733,5 +733,69 @@ check(creditSplit.map(\.name) == ["CBW", "Monday Waxie", "slowez"] && creditSpli
 check(ArtistCredits.credits(artist: "x", artists: creditRefs, primaryArtistId: nil) == creditRefs,
       "credits: linked artists win over the line")
 
+// Taste profile: signals fade, the station is re-ranked and filtered
+var fading = Affinity()
+fading.add(4, at: 0, halfLife: 100)
+check(abs(fading.value(at: 100, halfLife: 100) - 2) < 0.001 && abs(fading.value(at: 0, halfLife: 100) - 4) < 0.001,
+      "taste: a score halves over its half-life")
+fading.add(1, at: 100, halfLife: 100)
+check(abs(fading.score - 3) < 0.001 && fading.count == 2, "taste: a new signal adds to what is left")
+
+let tasteDay = TasteDecay.day
+let tasteNow = Date(timeIntervalSince1970: 1_000 * tasteDay)
+let tasteProfile = TasteProfile(file: nil)
+let lovedSong = Song(videoId: "love1", title: "Loved", artist: "Loved Band", durationText: "3:00")
+let hatedSong = Song(videoId: "hate1", title: "Hated", artist: "Hated Band", durationText: "3:00")
+for _ in 0..<4 { tasteProfile.record(.completed, song: lovedSong, now: tasteNow.addingTimeInterval(-5 * tasteDay)) }
+tasteProfile.record(.liked, song: lovedSong, now: tasteNow.addingTimeInterval(-5 * tasteDay))
+tasteProfile.record(.skippedEarly, song: hatedSong, now: tasteNow)
+tasteProfile.record(.notInterested, song: hatedSong, now: tasteNow)
+let station = [
+    Song(videoId: "s1", title: "Station One", artist: "Stranger", durationText: "3:00"),
+    Song(videoId: "s2", title: "Another Hated", artist: "Hated Band", durationText: "3:00"),
+    hatedSong,
+    Song(videoId: "s3", title: "Deep Cut", artist: "Loved Band", durationText: "3:00"),
+]
+let familiarRanker = TasteRanker(state: tasteProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0)
+let familiarOrder = familiarRanker.rank(station).map(\.song.videoId)
+check(!familiarOrder.contains("hate1"), "taste: a track turned down leaves the station")
+check(familiarOrder.first == "s3", "taste: familiar leans on the artists the listener loves")
+check(familiarOrder.last == "s2", "taste: a disliked artist sinks")
+let discoveryOrder = TasteRanker(state: tasteProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 1)
+    .rank(station).map(\.song.videoId)
+check(discoveryOrder.first == "s1", "taste: discovery leans on artists never heard")
+
+let recentProfile = TasteProfile(file: nil)
+recentProfile.record(.completed, song: station[0], now: tasteNow.addingTimeInterval(-3600))
+let recentOrder = TasteRanker(state: recentProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+    .rank([station[0], Song(videoId: "n1", title: "New", artist: "Newcomer", durationText: "3:00")]).map(\.song.videoId)
+check(recentOrder.first == "n1", "taste: a track heard an hour ago waits")
+
+let spread = TasteRanker(state: TasteState(), now: 0, context: nil, discovery: 0.3).rank([
+    Song(videoId: "a1", title: "A1", artist: "Alpha", durationText: "3:00"),
+    Song(videoId: "a2", title: "A2", artist: "Alpha", durationText: "3:00"),
+    Song(videoId: "b1", title: "B1", artist: "Beta", durationText: "3:00"),
+]).map(\.song.videoId)
+check(spread == ["a1", "b1", "a2"], "taste: one artist does not play twice running")
+
+var blockState = TasteState()
+blockState.blockedArtists["stranger"] = "Stranger"
+check(TasteRanker(state: blockState, now: 0, context: nil, discovery: 0.3).isFiltered(station[0]),
+      "taste: a blocked artist is never offered")
+
+let evening = ListeningContext.at(Date(timeIntervalSince1970: 0), route: .headphones,
+                                  calendar: { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }())
+check(evening.slot == "night" && evening.key == "night|week|headphones" && evening.label == "la nuit, au casque",
+      "taste: the listening moment from the hour, the day and the output")
+let contextProfile = TasteProfile(file: nil)
+contextProfile.record(.completed, song: lovedSong, context: evening, now: tasteNow)
+check(contextProfile.snapshot().contextArtists["night|week|headphones#loved band"] != nil,
+      "taste: listening learns the artist for the moment too")
+contextProfile.record(.liked, song: hatedSong, context: evening, now: tasteNow)
+check(contextProfile.snapshot().contextArtists["night|week|headphones#hated band"] == nil,
+      "taste: a star is not about the moment")
+contextProfile.reset()
+check(contextProfile.snapshot().isEmpty, "taste: the profile resets")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

@@ -105,7 +105,7 @@ struct NowPlayingView: View {
         .sheet(item: Binding(
             get: { navigator.songInfo.flatMap { $0.fromPlayer ? $0 : nil } },
             set: { navigator.songInfo = $0 }
-        )) { SongInfoSheet(song: $0.song).environment(\.colorScheme, .dark) }
+        )) { SongSheet(target: $0).environment(\.colorScheme, .dark) }
         .task(id: player.current?.videoId) {
             if let image = player.artworkImage { palette = ArtPalette.from(image) }
         }

@@ -29,7 +29,7 @@ struct RootView: View {
             .sheet(item: Binding(
                 get: { navigator.songInfo.flatMap { $0.fromPlayer ? nil : $0 } },
                 set: { navigator.songInfo = $0 }
-            )) { SongInfoSheet(song: $0.song) }
+            )) { SongSheet(target: $0) }
             // A party invite (bitchord://party/CODE or …/invite/CODE).
             .onOpenURL { url in
                 guard let parsed = JamInviteLink.parse(url.absoluteString) else { return }

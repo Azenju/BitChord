@@ -238,7 +238,7 @@ struct SearchView: View {
     @StateObject private var model = SearchModel()
     @FocusState private var fieldFocused: Bool
 
-    private static let sourceLabel = "Rechercher"
+    static let sourceLabel = "Rechercher"
 
     var body: some View {
         ScrollViewReader { reader in
