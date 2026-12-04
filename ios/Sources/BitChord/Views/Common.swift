@@ -356,12 +356,16 @@ struct SectionHeader: View {
     let title: String
     var subtitle: String? = nil
     var showAll: (() -> Void)? = nil
+    /// An artist's or an album's own sections (DetailScreen's SectionHeading):
+    /// the larger title, and Tout afficher in the page's colour.
+    var prominent = false
+    var tint: Color = Theme.primary
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(ShelfText.title(title))
-                    .font(Typo.titleMedium)
+                    .font(prominent ? Typo.headlineMedium : Typo.titleMedium)
                     .foregroundStyle(Theme.onBackground)
                     .lineLimit(2)
                 if let subtitle, !subtitle.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -376,7 +380,7 @@ struct SectionHeader: View {
                 Button(action: showAll) {
                     Text("Tout afficher")
                         .font(Typo.titleSmall)
-                        .foregroundStyle(Theme.primary)
+                        .foregroundStyle(tint)
                         .padding(.leading, 12)
                         .padding(.vertical, 4)
                 }
@@ -384,7 +388,8 @@ struct SectionHeader: View {
             }
         }
         .padding(.horizontal, Theme.gutter)
-        .padding(.vertical, 10)
+        .padding(.top, 10)
+        .padding(.bottom, prominent ? 8 : 10)
     }
 }
 
@@ -396,6 +401,10 @@ struct ShelfSection: View {
     var index = 1
     /// Cards shown before Tout afficher takes over (an artist's rows stop at five).
     var maxItems: Int? = nil
+    /// On an artist's or an album's page: the page's own heading, as Android
+    /// draws those carousels (SectionHeading, 22 pt above each).
+    var prominent = false
+    var tint: Color = Theme.primary
 
     private var capped: Bool { maxItems.map { shelf.items.count > $0 } ?? false }
     private var visibleItems: [ShelfItem] { maxItems.map { Array(shelf.items.prefix($0)) } ?? shelf.items }
@@ -408,7 +417,8 @@ struct ShelfSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(title: shelf.title, subtitle: shelf.strapline,
-                          showAll: capped ? { ShelfGridView.open(shelf) } : nil)
+                          showAll: capped ? { ShelfGridView.open(shelf) } : nil,
+                          prominent: prominent, tint: tint)
             if asRows {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
@@ -440,7 +450,8 @@ struct ShelfSection: View {
                 .scrollTargetBehavior(.viewAligned)
             }
         }
-        .padding(.bottom, 26)
+        .padding(.top, prominent ? 22 : 0)
+        .padding(.bottom, prominent ? 0 : 26)
     }
 }
 

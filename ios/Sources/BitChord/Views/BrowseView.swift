@@ -77,7 +77,12 @@ struct BrowseView: View {
                         }
                     } else {
                         // An artist's rows stop at five, the rest behind Tout afficher.
-                        ForEach(page.shelves) { ShelfSection(shelf: $0, maxItems: isArtist ? 5 : nil) }
+                        // An artist's or an album's carousels take the page's heading
+                        // (SectionHeading), like Meilleures chansons above them.
+                        ForEach(page.shelves) {
+                            ShelfSection(shelf: $0, maxItems: isArtist ? 5 : nil, prominent: true,
+                                         tint: isCollection ? Theme.primary : palette.accent)
+                        }
                     }
                     // The counts close the section, so a page with no blurb still gets it for them.
                     // The signature closes the section when Apple's logo has the header.
@@ -865,11 +870,7 @@ private struct ArtistTopSongs: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Meilleures chansons")
-                .font(Typo.headlineMedium)
-                .padding(.horizontal, Theme.gutter)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+            SectionHeader(title: "Meilleures chansons", prominent: true)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(Array(stride(from: 0, to: songs.count, by: 4)), id: \.self) { start in
