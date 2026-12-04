@@ -36,7 +36,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     var rows: [SettingsRowID] {
         switch self {
-        case .playback: return [.loudness, .loudnessSpeaker, .skipSilence, .spatialAudio, .equalizer]
+        case .playback: return [.loudness, .loudnessSpeaker, .crossfade, .skipSilence, .spatialAudio, .equalizer]
         case .content: return [.preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
         case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .glassPerformance,
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
@@ -54,7 +54,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
 /// One row, with the words the search field finds it by (row(title, keywords…)).
 enum SettingsRowID: String, Identifiable {
-    case loudness, loudnessSpeaker, skipSilence, spatialAudio, equalizer
+    case loudness, loudnessSpeaker, crossfade, skipSilence, spatialAudio, equalizer
     case preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
     case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
@@ -72,6 +72,7 @@ enum SettingsRowID: String, Identifiable {
         switch self {
         case .loudness: return ["Normalisation du volume", "loudness", "volume", "normaliser", "replaygain", "lufs"]
         case .loudnessSpeaker: return ["Désactiver sur le haut-parleur du téléphone", "loudness", "haut-parleur", "speaker"]
+        case .crossfade: return ["Fondu enchaîné", "fondu", "crossfade", "transition", "gapless", "enchaîner"]
         case .skipSilence: return ["Ignorer les silences", "silence", "blanc", "pause"]
         case .spatialAudio: return ["Audio spatial", "spatial", "airpods", "dolby", "stéréo", "immersif"]
         case .equalizer: return ["Égaliseur", "eq", "basses", "aigus", "balance", "préréglage"]
@@ -363,6 +364,7 @@ struct SettingsRowView: View {
     @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
     @State private var cacheBytes = URLCache.shared.currentDiskUsage
     @AppStorage(AudioEffects.skipSilenceKey) private var skipSilence = false
+    @AppStorage(AppPrefs.crossfade) private var crossfade = 0
     @AppStorage(AudioEffects.spatialKey) private var spatialAudio = false
     @ObservedObject private var effects = AudioEffects.shared
     @State private var historyCleared = false
@@ -532,6 +534,16 @@ struct SettingsRowView: View {
                 LyricsSettingsView()
             } label: {
                 SettingsLabel(icon: "text.quote", title: "Sources des paroles")
+            }
+        case .crossfade:
+            // Android's SliderRow: 0 to 12 s by the second, "Désactivé" at 0.
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsLabel(icon: "water.waves", title: "Fondu enchaîné",
+                              subtitle: "Fait fondre une piste dans la suivante",
+                              value: crossfade == 0 ? "Désactivé" : "\(crossfade) s")
+                Slider(value: Binding(get: { Double(crossfade) }, set: { crossfade = Int($0.rounded()) }),
+                       in: 0...12, step: 1)
+                    .padding(.leading, 40)
             }
         case .skipSilence:
             SettingsToggle(icon: "forward.end", title: "Ignorer les silences",

@@ -66,7 +66,9 @@ final class PlayerModel: ObservableObject {
         return Array(queue.enumerated().dropFirst(index + 1)).map { (offset: $0.offset, element: $0.element) }
     }
 
-    private let player = AVPlayer()
+    /// The player the queue is on. A crossfade hands the track running out to
+    /// `outgoing` and starts the next one on a fresh player, which becomes this.
+    private var player = AVPlayer()
     /// The clock a music video's picture follows.
     var clock: AVPlayer { player }
     private var timeObserver: Any?
@@ -126,16 +128,7 @@ final class PlayerModel: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadLyrics() }
         }
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            MainActor.assumeIsolated { self?.tick(time) }
-        }
-        statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let status = player.timeControlStatus
-            Task { @MainActor in self?.timeControlChanged(status) }
-        }
+        observePlayer()
         // Headphones in or out: normalisation may be off on the phone's speaker.
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
@@ -437,6 +430,7 @@ final class PlayerModel: ObservableObject {
         } else {
             try? AVAudioSession.sharedInstance().setActive(true)
             player.play()
+            outgoing?.play()
         }
     }
 
@@ -444,6 +438,8 @@ final class PlayerModel: ObservableObject {
         if !applyingParty, ListenTogether.shared.controlsLocked { PartySync.shared.locallyPaused = true }
         defer { localIntent() }
         player.pause()
+        // Mid-crossfade the track running out stops with the one coming in.
+        outgoing?.pause()
     }
 
     func next() {
@@ -484,6 +480,8 @@ final class PlayerModel: ObservableObject {
     func seek(to seconds: Double) {
         guard !refusedByHost else { return }
         defer { localIntent() }
+        // A seek is the listener's own: the fading track gets out of the way.
+        endCrossfade()
         position = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlayingInfo()
@@ -538,6 +536,9 @@ final class PlayerModel: ObservableObject {
 
     private func loadCurrent() {
         guard let song = current else { return }
+        // A skip, a new queue, anything but the crossfade's own handoff: the
+        // track still fading out stops (CrossfadeController.onSkipRequested).
+        if !crossfadeHandoff { endCrossfade() }
         // "Version musicale seule": a music video is heard as its song, and never starts as the video first.
         if wantsSong(song) {
             if let audio = Versions.cachedAudio(song.videoId) {
@@ -712,6 +713,12 @@ final class PlayerModel: ObservableObject {
 
     /// The user's addons first (lossless when they have it), then YouTube.
     private func resolveStream(for song: Song) async throws -> ResolvedStream {
+        // Found while the track before was running out (prefetchStream).
+        if let ahead = prefetched, ahead.videoId == song.videoId, triedClients.isEmpty,
+           Date().timeIntervalSince(ahead.at) < 600 {
+            prefetched = nil
+            return ahead.stream
+        }
         // A file of the local music folder plays as it is.
         if LocalLibrary.isLocal(song.videoId) {
             guard let url = LocalMusic.shared.fileURL(for: song.videoId), FileManager.default.fileExists(atPath: url.path) else {
@@ -747,14 +754,19 @@ final class PlayerModel: ObservableObject {
     /// YouTube's reference level, between -15 and +3 dB. AVPlayer cannot go
     /// past full volume, so a quiet track stays as it is.
     func applyLoudness() {
+        playerGain = loudnessGain()
+        player.volume = playerGain * fadeInGain
+    }
+
+    /// The level normalisation sets for the track on `player`, before any fade.
+    private var playerGain: Float = 1
+
+    private func loudnessGain() -> Float {
         let onSpeaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
         guard AppPrefs.loudnessOn, !(onSpeaker && AppPrefs.loudnessOffOnSpeakerOn),
-              let db = currentStream?.loudnessDb else {
-            player.volume = 1
-            return
-        }
+              let db = currentStream?.loudnessDb else { return 1 }
         let gain = min(max(-db, -15), 3)
-        player.volume = Float(min(1, pow(10, gain / 20)))
+        return Float(min(1, pow(10, gain / 20)))
     }
 
     private func attach(_ stream: ResolvedStream, resumeAt: Double = 0) {
@@ -793,8 +805,10 @@ final class PlayerModel: ObservableObject {
             let message = Self.describe(error)
             MainActor.assumeIsolated { self?.streamFailed(message, url: streamURL) }
         }
-        AudioEffects.shared.attach(to: item, asset: asset, isHLS: stream.isHLS) { [weak self] _, end in
-            self?.silenceFound(endingAt: end)
+        AudioEffects.shared.attach(to: item, asset: asset, isHLS: stream.isHLS) { [weak self, weak item] _, end in
+            // A track fading out on the other player is no longer the queue's.
+            guard let self, let item, self.player.currentItem === item else { return }
+            self.silenceFound(endingAt: end)
         }
         try? AVAudioSession.sharedInstance().setActive(true)
         player.replaceCurrentItem(with: item)
@@ -1153,6 +1167,179 @@ final class PlayerModel: ObservableObject {
         return seconds.isFinite ? seconds : position
     }
 
+    // MARK: Crossfade (CrossfadeController's plain fade)
+
+    /// The track running out, still sounding while the next one comes in.
+    private var outgoing: AVPlayer?
+    /// Its level when the fade began (its loudness normalisation).
+    private var outgoingGain: Float = 1
+    /// How long the fade lasts, measured on the incoming track's own clock, so
+    /// a pause or a slow start parks it where it stands (driveFade).
+    private var fadeLength: Double = 0
+    private var fadeStarted = Date.distantPast
+    private var fadeTask: Task<Void, Never>?
+    /// Set while the crossfade itself moves the queue on, so loadCurrent keeps the fade.
+    private var crossfadeHandoff = false
+    /// The next track's stream, found while this one runs out.
+    private var prefetched: (videoId: String, stream: ResolvedStream, at: Date)?
+    private var prefetchTask: Task<Void, Never>?
+    /// How long before the fade the next stream is looked for.
+    private static let prefetchLead: Double = 12
+
+    /// Where the queue goes when this track runs out, if a fade can take it
+    /// there: never into the same recording (a one-track repeat-all).
+    private var crossfadeTarget: Int? {
+        if index + 1 < queue.count { return index + 1 }
+        if repeatMode == .all, queue.count > 1 { return 0 }
+        return nil
+    }
+
+    /// Run on every tick. As on Android, a fade belongs to a track running
+    /// out, never to a skip; not on repeat-one, not in a party, and not
+    /// between music videos, whose picture follows the player's clock.
+    private func considerCrossfade() {
+        let seconds = Double(AppPrefs.crossfadeSeconds)
+        guard seconds > 0, outgoing == nil, repeatMode != .one, !ListenTogether.shared.inParty,
+              player.timeControlStatus == .playing, let song = current, !showsPicture(song),
+              let target = crossfadeTarget, !showsPicture(queue[target]), duration > 0 else { return }
+        let next = queue[target]
+        // Kept off tracks too short to spend it on (fadeFor, effectiveFadeSpan).
+        var fade = min(seconds, duration / 3)
+        if let incoming = next.durationSeconds, incoming > 0 { fade = min(fade, incoming / 3) }
+        let remaining = duration - position
+        guard fade >= 0.5, remaining > 0 else { return }
+        if remaining <= fade + Self.prefetchLead { prefetchStream(for: next) }
+        if remaining <= fade { beginCrossfade(into: target, length: remaining) }
+    }
+
+    private func prefetchStream(for song: Song) {
+        guard prefetched?.videoId != song.videoId, prefetchTask == nil else { return }
+        prefetchTask = Task { [weak self] in
+            let stream = try? await Self.resolveAhead(song)
+            guard let self else { return }
+            self.prefetchTask = nil
+            if let stream { self.prefetched = (song.videoId, stream, Date()) }
+        }
+    }
+
+    /// The stream resolveStream would find first, without touching the
+    /// playing track's record of what failed.
+    private static func resolveAhead(_ song: Song) async throws -> ResolvedStream? {
+        if LocalLibrary.isLocal(song.videoId) {
+            guard let url = LocalMusic.shared.fileURL(for: song.videoId) else { return nil }
+            return ResolvedStream(url: url, headers: [:], isHLS: false, client: "Local", format: url.pathExtension.uppercased())
+        }
+        let addons = AddonStore.shared.active
+        if !addons.isEmpty {
+            let (hit, _) = await AddonResolver.resolve(song: song, addons: addons, excluding: [])
+            if let hit { return hit }
+        }
+        let ceiling = AppPrefs.quality(metered: CanvasSettings.shared.metered).maxKbps
+        return try await StreamResolver.resolve(videoId: song.videoId, excluding: [], maxKbps: ceiling)
+    }
+
+    /// The track running out stays on the player it is on, and fades; the
+    /// queue moves on to a fresh player, which becomes `player`.
+    private func beginCrossfade(into target: Int, length: Double) {
+        let fading = player
+        releaseObservers(of: fading)
+        outgoing = fading
+        outgoingGain = fading.volume
+        fadeLength = max(length, 0.5)
+        fadeStarted = Date()
+        player = AVPlayer()
+        observePlayer()
+        index = target
+        crossfadeHandoff = true
+        loadCurrent()
+        crossfadeHandoff = false
+        fadeTask?.cancel()
+        fadeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.stepFade() else { return }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
+    }
+
+    /// 0 to 1 through the fade, on the incoming track's clock.
+    private var fadeProgress: Double {
+        guard outgoing != nil, fadeLength > 0, player.currentItem != nil else { return 0 }
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? min(max(seconds / fadeLength, 0), 1) : 0
+    }
+
+    /// The incoming track's share of its level: the equal-power rise.
+    private var fadeInGain: Float {
+        outgoing == nil ? 1 : Float(sin(fadeProgress * .pi / 2))
+    }
+
+    /// One step of the equal-power pair (riseGain, fallGain); false once over.
+    private func stepFade() -> Bool {
+        guard let outgoing else { return false }
+        let progress = fadeProgress
+        outgoing.volume = outgoingGain * Float(cos(progress * .pi / 2))
+        player.volume = playerGain * Float(sin(progress * .pi / 2))
+        let outDuration = outgoing.currentItem?.duration.seconds ?? 0
+        let outDone = outgoing.currentItem == nil
+            || (outDuration.isFinite && outDuration > 0 && outgoing.currentTime().seconds >= outDuration - 0.05)
+        if outDone { outgoing.pause() }
+        // Over once the new track is in; or when the old one has ended and the
+        // new one is not coming (an error, a version still being looked for);
+        // or when the new one, not paused, has still not started long after.
+        let stalled = outDone && player.timeControlStatus != .playing
+        let neverStarted = progress == 0 && player.timeControlStatus != .paused
+            && Date().timeIntervalSince(fadeStarted) > fadeLength + 20
+        if progress >= 1 || stalled || neverStarted {
+            endCrossfade()
+            return false
+        }
+        return true
+    }
+
+    /// Stops the fading track, if there is one, and gives the playing one its full level.
+    private func endCrossfade() {
+        fadeTask?.cancel()
+        fadeTask = nil
+        guard let outgoing else { return }
+        outgoing.pause()
+        outgoing.replaceCurrentItem(with: nil)
+        self.outgoing = nil
+        fadeLength = 0
+        player.volume = playerGain
+    }
+
+    /// The playhead and play state, read off whichever player the queue is on.
+    private func observePlayer() {
+        let observed = player
+        timeObserver = observed.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time) }
+        }
+        statusObservation = observed.observe(\.timeControlStatus, options: [.new]) { [weak self] observed, _ in
+            let status = observed.timeControlStatus
+            Task { @MainActor in
+                guard let self, self.player === observed else { return }
+                self.timeControlChanged(status)
+            }
+        }
+    }
+
+    /// A player handed to the fade no longer speaks for the queue: its end, its
+    /// failures and its clock are let go.
+    private func releaseObservers(of old: AVPlayer) {
+        if let timeObserver { old.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        statusObservation = nil
+        itemObservation = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        failObserver = nil
+    }
+
     // MARK: Observers
 
     private func tick(_ time: CMTime) {
@@ -1171,6 +1358,7 @@ final class PlayerModel: ObservableObject {
             duration = itemDuration
             updateNowPlayingInfo()
         }
+        considerCrossfade()
     }
 
     private func timeControlChanged(_ status: AVPlayer.TimeControlStatus) {

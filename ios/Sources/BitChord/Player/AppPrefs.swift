@@ -15,6 +15,9 @@ enum AppPrefs {
     static let loudnessOffOnSpeaker = "player.loudnessOffOnSpeaker"
     static let wifiQuality = "audio.qualityWifi"
     static let cellularQuality = "audio.qualityCellular"
+    /// "Fondu enchaîné" (crossfadeSeconds): 0 to 12 s, off at 0, as on Android.
+    static let crossfade = "player.crossfadeSeconds"
+    static var crossfadeSeconds: Int { min(max(UserDefaults.standard.integer(forKey: crossfade), 0), 12) }
 
     // Appearance
     static let showTotalDuration = "player.showTotalDuration"
