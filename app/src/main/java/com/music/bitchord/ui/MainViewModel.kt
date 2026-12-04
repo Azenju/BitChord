@@ -1641,9 +1641,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // A leftover APK only means "Install Now" for the session that
             // downloaded it — see AppUpdateChecker.clearCache.
             AppUpdateChecker.clearCache(getApplication())
-            // No update check in this build: the offer would be the official
-            // release, which lacks the landscape lyrics and is signed with
-            // another key, so it could not install over this one anyway.
+            AppUpdateChecker.check()
         }
     }
 

@@ -53,8 +53,13 @@ object AppUpdateChecker {
 
     private const val CACHE_SUBDIR = "updates"
 
+    /**
+     * The landscape build updates from its own pre-release on the fork, not
+     * from the official releases: those lack the landscape lyrics and are
+     * signed with another key, so they could not install over it anyway.
+     */
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/kushagrasinghx/BitChord/releases/latest"
+        "https://api.github.com/repos/Azenju/BitChord/releases/tags/android-paysage"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -83,12 +88,15 @@ object AppUpdateChecker {
                 if (!response.isSuccessful) null else response.body?.string()
             } ?: return@runCatching
             val release = json.parseToJsonElement(body) as? JsonObject ?: return@runCatching
-            val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+            // Titled "BitChord <version>-p<build>" by android-paysage.yml; the
+            // build number alone says which is newer.
+            val title = release["name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+            val latest = title.substringAfterLast(' ')
+            val build = latest.substringAfterLast("-p", "").toIntOrNull() ?: return@runCatching
             val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
             val asset = selectUpdateApk(release, Build.SUPPORTED_ABIS.toList(), BuildConfig.UPDATE_APK_PREFIX)
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
-            val latest = tag.removePrefix("v")
-            if (isNewer(latest, BuildConfig.VERSION_NAME)) {
+            if (build > BuildConfig.PAYSAGE_BUILD) {
                 _available.value = UpdateInfo(
                     version = latest,
                     releaseUrl = url,

@@ -109,6 +109,13 @@ android {
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChord-\"")
+        // The landscape build's run number (android-paysage.yml), which its
+        // update check compares against the android-paysage release's.
+        buildConfigField(
+            "int",
+            "PAYSAGE_BUILD",
+            ((findProperty("paysageBuild") as String?)?.toIntOrNull() ?: 0).toString(),
+        )
     }
 
     splits {
