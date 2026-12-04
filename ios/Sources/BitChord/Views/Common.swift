@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The rows, cards and headers every page is built from, as Common.kt,
 // HomeScreen.kt and Skeletons.kt draw them.
@@ -69,8 +70,12 @@ struct SongRow: View {
     var number: Int? = nil
     /// Set on a row of the account's own playlist, to offer removing it.
     var playlistId: String? = nil
+    /// The page the row is on, painted under it as it slides back from a swipe.
+    var rowBackground: Color = Theme.background
     var onRemoved: (() -> Void)? = nil
     var showMenu = true
+    /// A sideways swipe queues the song (SwipeToQueueBox).
+    var swipesToQueue = true
     @EnvironmentObject private var player: PlayerModel
 
     private var isCurrent: Bool { player.current?.videoId == song.videoId }
@@ -131,6 +136,99 @@ struct SongRow: View {
         .background(isCurrent ? Theme.primary.opacity(0.14) : .clear)
         .animation(.easeInOut(duration: 0.25), value: isCurrent)
         .contentShape(Rectangle())
+        .swipeToQueue(enabled: swipesToQueue, background: rowBackground) { player.swipeQueue(song) }
+    }
+}
+
+/// Settings › Lecteur, for the queue (AppSettings.swipeToPlayNext and showQueueHistory).
+enum QueuePrefs {
+    static let swipeToPlayNextKey = "queue.swipeToPlayNext"
+    static let showHistoryKey = "queue.showHistory"
+    static var swipeToPlayNext: Bool { UserDefaults.standard.bool(forKey: swipeToPlayNextKey) }
+}
+
+extension View {
+    /// Dragged sideways past 45% of its width, the row queues its song and
+    /// springs back (SwipeToQueueBox): one tick when the line is crossed.
+    func swipeToQueue(enabled: Bool = true, background: Color = Theme.background, action: @escaping () -> Void) -> some View {
+        modifier(SwipeToQueueBox(enabled: enabled, background: background, action: action))
+    }
+}
+
+struct SwipeToQueueBox: ViewModifier {
+    let enabled: Bool
+    let background: Color
+    let action: () -> Void
+
+    @State private var offset: CGFloat = 0
+    @State private var width: CGFloat = 0
+    @State private var armed = false
+    @State private var horizontal: Bool?
+    @AppStorage(QueuePrefs.swipeToPlayNextKey) private var playNext = false
+
+    static let commitFraction: CGFloat = 0.45
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .background(background)
+                .offset(x: offset)
+                .background { reveal }
+                .clipped()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .simultaneousGesture(drag)
+                .accessibilityAction(named: playNext ? "Lire ensuite" : "File d'attente", action)
+        } else {
+            content
+        }
+    }
+
+    private var reveal: some View {
+        HStack {
+            label
+            Spacer(minLength: 0)
+            label
+        }
+        .padding(.horizontal, Theme.gutter)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.primary.opacity(0.18))
+        .opacity(offset == 0 ? 0 : 1)
+    }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            Image(systemName: playNext ? "text.line.first.and.arrowtriangle.forward" : "text.badge.plus")
+                .font(.system(size: 17, weight: .medium))
+            Text(playNext ? "Lire ensuite" : "File d'attente")
+                .font(Typo.labelMedium)
+        }
+        .foregroundStyle(Theme.primary)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { value in
+                let dx = value.translation.width, dy = value.translation.height
+                if horizontal == nil { horizontal = abs(dx) > abs(dy) * 1.4 }
+                guard horizontal == true, width > 0 else { return }
+                offset = min(max(dx, -width), width)
+                let crossed = abs(offset) >= width * Self.commitFraction
+                if crossed && !armed {
+                    armed = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                } else if armed && abs(offset) < width * Self.commitFraction * 0.8 {
+                    armed = false
+                }
+            }
+            .onEnded { _ in
+                defer { horizontal = nil; armed = false }
+                guard horizontal == true else { return }
+                if width > 0 && abs(offset) >= width * Self.commitFraction {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    action()
+                }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { offset = 0 }
+            }
     }
 }
 

@@ -374,7 +374,7 @@ struct BrowseView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(page.songs.enumerated()), id: \.offset) { offset, song in
                         SongRow(song: song, showArtwork: !isAlbum, number: offset + 1,
-                                playlistId: page.isEditable ? route.browseId : nil) {
+                                playlistId: page.isEditable ? route.browseId : nil, rowBackground: palette.base) {
                             self.page?.songs.removeAll { $0.setVideoId == song.setVideoId }
                         }
                             .contentShape(Rectangle())

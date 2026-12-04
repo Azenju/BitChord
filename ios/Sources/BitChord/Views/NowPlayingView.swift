@@ -577,6 +577,12 @@ struct Scrubber: View {
 /// are dragged within their own group, swiped away, tapped to play.
 private struct QueuePanel: View {
     @EnvironmentObject private var player: PlayerModel
+    @ObservedObject private var account = AccountStore.shared
+    @AppStorage(QueuePrefs.showHistoryKey) private var showHistory = false
+    @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
+
+    /// A group's songs go to a playlist at once (QueueAddAllButton), for a signed-in account.
+    private var canAddAll: Bool { account.isSignedIn }
 
     private struct Groups {
         var user: [(offset: Int, element: Song)] = []
@@ -603,16 +609,31 @@ private struct QueuePanel: View {
                 .font(Typo.titleLarge)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
+            let history = showHistory ? player.history : []
             List {
+                if !history.isEmpty {
+                    Section {
+                        rows(history, movable: false)
+                    } header: {
+                        heading("Lus précédemment") { addAllButton(history) }
+                            .padding(.top, 12)
+                    }
+                }
                 if !groups.user.isEmpty {
                     Section {
                         rows(groups.user)
                     } header: {
                         heading("Suivant dans la file d'attente") {
-                            Button("Effacer") { withAnimation { player.clearUserQueue() } }
-                                .font(Typo.labelLarge)
-                                .foregroundStyle(.white.opacity(0.75))
-                                .buttonStyle(.plain)
+                            HStack(spacing: 4) {
+                                addAllButton(groups.user)
+                                Button("Effacer") { withAnimation { player.clearUserQueue() } }
+                                    .font(Typo.labelLarge)
+                                    .foregroundStyle(.white.opacity(0.75))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .contentShape(Capsule())
+                                    .buttonStyle(.plain)
+                            }
                         }
                         .padding(.top, 16)
                     }
@@ -621,15 +642,19 @@ private struct QueuePanel: View {
                     Section {
                         rows(groups.context)
                     } header: {
-                        heading(player.playingFrom.map { "À suivre depuis : \($0)" } ?? "File d'attente") { EmptyView() }
-                            .padding(.top, groups.user.isEmpty ? 0 : 16)
+                        heading(player.playingFrom.map { "À suivre depuis : \($0)" } ?? "File d'attente") {
+                            addAllButton(groups.context)
+                        }
+                        .padding(.top, groups.user.isEmpty && history.isEmpty ? 0 : 16)
                     }
                 }
                 if player.autoplay || !groups.autoplay.isEmpty {
                     Section {
                         rows(groups.autoplay)
                     } header: {
-                        autoplayHeading(hasTracks: !groups.autoplay.isEmpty)
+                        autoplayHeading(hasTracks: !groups.autoplay.isEmpty) {
+                            if !groups.autoplay.isEmpty { addAllButton(groups.autoplay) }
+                        }
                     }
                 }
             }
@@ -645,23 +670,50 @@ private struct QueuePanel: View {
         }
     }
 
-    private func rows(_ entries: [(offset: Int, element: Song)]) -> some View {
+    private func rows(_ entries: [(offset: Int, element: Song)], movable: Bool = true) -> some View {
         ForEach(entries, id: \.offset) { entry in
-            QueueRow(song: entry.element)
+            QueueRow(song: entry.element, draggable: movable)
                 .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .contentShape(Rectangle())
                 .onTapGesture { player.jump(to: entry.offset) }
                 .contextMenu { SongMenuItems(song: entry.element) }
-                .swipeActions {
-                    Button(role: .destructive) { player.removeFromQueue(at: entry.offset) } label: {
-                        Label("Retirer", systemImage: "trash")
+                // One way out of the queue, the other into the listener's own (QueueSwipeRow).
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) { withAnimation { player.removeFromQueue(at: entry.offset) } } label: {
+                        Label("Retirer de la file d'attente", systemImage: "trash.fill")
+                    }
+                    .tint(Color(hex: 0xE35B67))
+                }
+                .swipeActions(edge: .leading) {
+                    if entry.offset > player.index {
+                        Button { withAnimation { player.requeue(at: entry.offset) } } label: {
+                            Label(swipeToPlayNext ? "Lire ensuite" : "Ajouter à la file",
+                                  systemImage: swipeToPlayNext ? "text.line.first.and.arrowtriangle.forward" : "text.badge.plus")
+                        }
+                        .tint(Theme.primary)
                     }
                 }
         }
         // Held and dragged, within its own group, as on Android.
-        .onMove { player.move(entries.map(\.offset), from: $0, to: $1) }
+        .onMove(perform: movable ? { player.move(entries.map(\.offset), from: $0, to: $1) } : nil)
+    }
+
+    @ViewBuilder private func addAllButton(_ entries: [(offset: Int, element: Song)]) -> some View {
+        if canAddAll && !entries.isEmpty {
+            Button {
+                Navigator.shared.playlistTarget = .init(songs: entries.map(\.element), fromPlayer: true)
+            } label: {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Tout ajouter à la playlist")
+        }
     }
 
     private func heading<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
@@ -679,7 +731,7 @@ private struct QueuePanel: View {
         .listRowInsets(EdgeInsets())
     }
 
-    private func autoplayHeading(hasTracks: Bool) -> some View {
+    private func autoplayHeading<Trailing: View>(hasTracks: Bool, @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "infinity")
                 .font(.system(size: 15, weight: .semibold))
@@ -692,6 +744,7 @@ private struct QueuePanel: View {
                     .foregroundStyle(.white.opacity(0.55))
             }
             Spacer(minLength: 0)
+            trailing()
         }
         .textCase(nil)
         .padding(.vertical, 14)
@@ -703,6 +756,7 @@ private struct QueuePanel: View {
 /// A queue row (InlineQueueRow): 44pt art, title and artist, the handle at the end.
 private struct QueueRow: View {
     let song: Song
+    var draggable = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -719,11 +773,13 @@ private struct QueueRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white.opacity(0.4))
-                .frame(width: 20)
-                .offset(x: 4)
+            if draggable {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .frame(width: 20)
+                    .offset(x: 4)
+            }
         }
         .padding(.vertical, 6)
     }

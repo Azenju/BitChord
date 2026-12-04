@@ -190,6 +190,38 @@ final class PlayerModel: ObservableObject {
         userQueuedIds.insert(song.videoId)
     }
 
+    /// A song row swiped sideways (onSongSwipe): queued, or played next when
+    /// the setting says swipes play next.
+    func swipeQueue(_ song: Song) {
+        if QueuePrefs.swipeToPlayNext {
+            playNext(song)
+            Navigator.shared.show("Lira ensuite")
+        } else {
+            addToQueue(song)
+            Navigator.shared.show("Ajouté à la file")
+        }
+    }
+
+    /// A queued row swiped toward the queue (QueueSwipeAction.QUEUE): it moves
+    /// to the end of what the listener queued, or to its head when swipes play next.
+    func requeue(at offset: Int) {
+        guard queue.indices.contains(offset), offset > index else { return }
+        let song = queue.remove(at: offset)
+        autoplayIds.remove(song.videoId)
+        var at = index + 1
+        if !QueuePrefs.swipeToPlayNext {
+            while at < queue.count, userQueuedIds.contains(queue[at].videoId) { at += 1 }
+        }
+        queue.insert(song, at: at)
+        userQueuedIds.insert(song.videoId)
+    }
+
+    /// Up to 25 tracks already played, above now playing (showQueueHistory).
+    var history: [(offset: Int, element: Song)] {
+        guard index > 0, index <= queue.count else { return [] }
+        return (max(0, index - 25)..<index).map { ($0, queue[$0]) }
+    }
+
     /// The queue's three groups (QueueTier): what the listener queued, what
     /// they chose to play, and what AutoPlay added.
     enum QueueTier { case user, context, autoplay }

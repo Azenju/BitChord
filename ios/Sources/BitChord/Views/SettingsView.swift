@@ -4,6 +4,8 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var addons = AddonStore.shared
     @ObservedObject private var canvasSettings = CanvasSettings.shared
+    @AppStorage(QueuePrefs.showHistoryKey) private var showQueueHistory = false
+    @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerModel
     @State private var showLogin = false
@@ -91,6 +93,23 @@ struct SettingsView: View {
                     if canvasSettings.animatedCanvas {
                         Toggle("Lire la pochette animée avec les données mobiles", isOn: $canvasSettings.canvasOverCellular)
                             .padding(.leading, 36)
+                    }
+                    Toggle(isOn: $showQueueHistory) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Afficher l'historique de la file", systemImage: "clock.arrow.circlepath")
+                            Text("Affiche jusqu'à 25 titres déjà écoutés au-dessus de « En cours de lecture » dans la file")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Toggle(isOn: $swipeToPlayNext) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Lire ensuite en glissant", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            Text(swipeToPlayNext ? "Glisser une chanson la fait jouer ensuite"
+                                                 : "Lorsque c'est désactivé, glisser ajoute la chanson à la fin de la file d'attente")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     Text("Lecteur")
