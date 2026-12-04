@@ -181,10 +181,43 @@ final class PlayerModel: ObservableObject {
         userQueuedIds.formUnion(songs.map(\.videoId))
     }
 
+    /// To the end of what the listener queued, ahead of the playlist and AutoPlay (USER_QUEUE).
     func addToQueue(_ song: Song) {
         guard current != nil else { return startRadio(from: song) }
-        queue.append(song)
+        var at = index + 1
+        while at < queue.count, userQueuedIds.contains(queue[at].videoId) { at += 1 }
+        queue.insert(song, at: at)
         userQueuedIds.insert(song.videoId)
+    }
+
+    /// The queue's three groups (QueueTier): what the listener queued, what
+    /// they chose to play, and what AutoPlay added.
+    enum QueueTier { case user, context, autoplay }
+
+    func tier(of song: Song) -> QueueTier {
+        if userQueuedIds.contains(song.videoId) { return .user }
+        if autoplayIds.contains(song.videoId) { return .autoplay }
+        return .context
+    }
+
+    /// Reorders the entries at `offsets` (queue positions, one group's) among themselves.
+    func move(_ offsets: [Int], from source: IndexSet, to destination: Int) {
+        guard offsets.allSatisfy(queue.indices.contains) else { return }
+        var items = offsets.map { queue[$0] }
+        let moving = source.sorted().compactMap { items.indices.contains($0) ? items[$0] : nil }
+        for offset in source.sorted(by: >) where items.indices.contains(offset) { items.remove(at: offset) }
+        let insertAt = min(max(destination - source.filter { $0 < destination }.count, 0), items.count)
+        items.insert(contentsOf: moving, at: insertAt)
+        for (slot, song) in zip(offsets, items) { queue[slot] = song }
+    }
+
+    /// Empties what the listener queued ("Effacer").
+    func clearUserQueue() {
+        guard index + 1 < queue.count else { return }
+        let head = Array(queue[...index])
+        let rest = queue[(index + 1)...].filter { !userQueuedIds.contains($0.videoId) }
+        queue = head + rest
+        userQueuedIds = []
     }
 
     func jump(to newIndex: Int) {

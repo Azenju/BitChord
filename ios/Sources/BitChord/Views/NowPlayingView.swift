@@ -84,7 +84,7 @@ struct NowPlayingView: View {
                             LyricsPanel().padding(.horizontal, 24)
                         case .queue:
                             compactTitle.padding(.horizontal, 24).padding(.top, 6)
-                            QueuePanel().padding(.horizontal, 12)
+                            QueuePanel()
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -572,44 +572,160 @@ struct Scrubber: View {
     }
 }
 
+/// The live queue (InlineQueue): what the listener queued, then the rest of
+/// what they chose to play, then AutoPlay's picks under its own heading. Rows
+/// are dragged within their own group, swiped away, tapped to play.
 private struct QueuePanel: View {
     @EnvironmentObject private var player: PlayerModel
 
+    private struct Groups {
+        var user: [(offset: Int, element: Song)] = []
+        var context: [(offset: Int, element: Song)] = []
+        var autoplay: [(offset: Int, element: Song)] = []
+    }
+
+    private var groups: Groups {
+        var groups = Groups()
+        for entry in player.upNext {
+            switch player.tier(of: entry.element) {
+            case .user: groups.user.append(entry)
+            case .context: groups.context.append(entry)
+            case .autoplay: groups.autoplay.append(entry)
+            }
+        }
+        return groups
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("À suivre").font(.headline)
-                    if let from = player.playingFrom {
-                        Text("Depuis \(from)").font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+        let groups = self.groups
+        VStack(alignment: .leading, spacing: 4) {
+            Text("File d'attente")
+                .font(Typo.titleLarge)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+            List {
+                if !groups.user.isEmpty {
+                    Section {
+                        rows(groups.user)
+                    } header: {
+                        heading("Suivant dans la file d'attente") {
+                            Button("Effacer") { withAnimation { player.clearUserQueue() } }
+                                .font(Typo.labelLarge)
+                                .foregroundStyle(.white.opacity(0.75))
+                                .buttonStyle(.plain)
+                        }
+                        .padding(.top, 16)
                     }
                 }
-                Spacer()
-                Button { player.shuffleUpNext() } label: { Image(systemName: "shuffle") }
-                Button { player.cycleRepeat() } label: {
-                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                        .foregroundStyle(player.repeatMode == .off ? .white.opacity(0.6) : Theme.accent)
+                if !groups.context.isEmpty {
+                    Section {
+                        rows(groups.context)
+                    } header: {
+                        heading(player.playingFrom.map { "À suivre depuis : \($0)" } ?? "File d'attente") { EmptyView() }
+                            .padding(.top, groups.user.isEmpty ? 0 : 16)
+                    }
                 }
-                .padding(.leading, 12)
-            }
-            List {
-                ForEach(player.upNext, id: \.offset) { entry in
-                    SongRow(song: entry.element)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .onTapGesture { player.jump(to: entry.offset) }
-                        .swipeActions {
-                            Button(role: .destructive) { player.removeFromQueue(at: entry.offset) } label: {
-                                Label("Retirer", systemImage: "trash")
-                            }
-                        }
+                if player.autoplay || !groups.autoplay.isEmpty {
+                    Section {
+                        rows(groups.autoplay)
+                    } header: {
+                        autoplayHeading(hasTracks: !groups.autoplay.isEmpty)
+                    }
                 }
-                // Hold and drag to reorder, as the Android queue does.
-                .onMove { player.moveUpNext(from: $0, to: $1) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .mask(LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: 0.04),
+                .init(color: .black, location: 0.94),
+                .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom))
         }
+    }
+
+    private func rows(_ entries: [(offset: Int, element: Song)]) -> some View {
+        ForEach(entries, id: \.offset) { entry in
+            QueueRow(song: entry.element)
+                .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .contentShape(Rectangle())
+                .onTapGesture { player.jump(to: entry.offset) }
+                .contextMenu { SongMenuItems(song: entry.element) }
+                .swipeActions {
+                    Button(role: .destructive) { player.removeFromQueue(at: entry.offset) } label: {
+                        Label("Retirer", systemImage: "trash")
+                    }
+                }
+        }
+        // Held and dragged, within its own group, as on Android.
+        .onMove { player.move(entries.map(\.offset), from: $0, to: $1) }
+    }
+
+    private func heading<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack {
+            Text(title)
+                .font(Typo.titleMedium)
+                .foregroundStyle(.white.opacity(0.75))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .textCase(nil)
+        .padding(.bottom, 6)
+        .padding(.horizontal, 12)
+        .listRowInsets(EdgeInsets())
+    }
+
+    private func autoplayHeading(hasTracks: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "infinity")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.75))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Lecture automatique").font(Typo.titleMedium).foregroundStyle(.white)
+                Text(hasTracks ? "Musique similaire, sélectionnée pour être lue ensuite"
+                               : "De la musique similaire continuera d'être lue")
+                    .font(Typo.bodyMedium)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            Spacer(minLength: 0)
+        }
+        .textCase(nil)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 12)
+        .listRowInsets(EdgeInsets())
+    }
+}
+
+/// A queue row (InlineQueueRow): 44pt art, title and artist, the handle at the end.
+private struct QueueRow: View {
+    let song: Song
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Artwork(url: song.thumbnailURL, cornerRadius: 6)
+                .frame(width: song.isVideo ? 44 * 16 / 9 : 44, height: 44)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title)
+                    .font(Typo.titleMedium)
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                Text(song.artist)
+                    .font(Typo.bodyMedium)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white.opacity(0.4))
+                .frame(width: 20)
+                .offset(x: 4)
+        }
+        .padding(.vertical, 6)
     }
 }
 
