@@ -497,6 +497,15 @@ struct AccountSettingsView: View {
 
     var body: some View {
         List {
+            accountSection
+            ScrobblingSections()
+        }
+        .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
+        .navigationTitle("Compte et intégrations")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var accountSection: some View {
             Section {
                 if let session = account.session {
                     HStack(spacing: 12) {
@@ -521,9 +530,5 @@ struct AccountSettingsView: View {
                     Text("Ton accueil personnalisé, tes playlists, tes titres aimés et tes mixes. La session reste sur le téléphone, dans le trousseau.")
                 }
             }
-        }
-        .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
-        .navigationTitle("Compte et intégrations")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

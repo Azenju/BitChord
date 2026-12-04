@@ -751,6 +751,7 @@ final class PlayerModel: ObservableObject {
            Date().timeIntervalSince(lastListenSample) >= 1 {
             lastListenSample = Date()
             ListeningRecorder.shared.onSample(song, durationMs: Int64(max(duration, 0) * 1000))
+            Scrobbler.shared.onSample(song, durationSeconds: Int(max(duration, song.durationSeconds ?? 0)))
         }
         let seconds = time.seconds
         if seconds.isFinite { position = seconds }
@@ -762,7 +763,10 @@ final class PlayerModel: ObservableObject {
     }
 
     private func timeControlChanged(_ status: AVPlayer.TimeControlStatus) {
-        if status == .paused { ListeningRecorder.shared.onStopped() }
+        if status == .paused {
+            ListeningRecorder.shared.onStopped()
+            Scrobbler.shared.onPaused()
+        }
         isPlaying = status != .paused
         isLoading = status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && errorMessage == nil && current != nil)
         updateNowPlayingInfo()

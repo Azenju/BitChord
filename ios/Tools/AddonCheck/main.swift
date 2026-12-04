@@ -443,5 +443,21 @@ check(restoreStats.summary(.allTime, today: day1).totalMs == 45_000, "backup: th
 check((try? Backup.restore(Data(#"{"app":"Autre","version":1}"#.utf8))) == nil, "backup: another app's file is refused")
 try? FileManager.default.removeItem(at: statsDir)
 
+// Scrobbling
+check(MD5.hex("") == "d41d8cd98f00b204e9800998ecf8427e" && MD5.hex("abc") == "900150983cd24fb0d6963f7d28e17f72"
+      && MD5.hex("The quick brown fox jumps over the lazy dog") == "9e107d9d372bb6826bd81d3542a419d6"
+      && MD5.hex("12345678901234567890123456789012345678901234567890123456789012345678901234567890") == "57edf4a22be3c955ac49da2e2107b67a", "MD5 vectors")
+check(LastFM.signature(["method": "auth.getMobileSession", "api_key": "k", "username": "u"], secret: "s")
+      == MD5.hex("api_keykmethodauth.getMobileSessionusernameus"), "last.fm: the signature is the sorted pairs and the secret")
+check(String(data: LastFM.formBody(["track": "A & B", "artist": "Été"]), encoding: .utf8) == "artist=%C3%89t%C3%A9&track=A%20%26%20B",
+      "last.fm: form body escaped")
+check(primaryArtistName("AC/DC, Brian & Co") == "AC/DC" && primaryArtistName("Simon & Garfunkel") == "Simon", "scrobble: the lead artist")
+check(Scrobbler.threshold(durationSeconds: 200, minDuration: 30, fraction: 0.5, maxDelay: 180) == 100_000
+      && Scrobbler.threshold(durationSeconds: 600, minDuration: 30, fraction: 0.5, maxDelay: 180) == 180_000
+      && Scrobbler.threshold(durationSeconds: 25, minDuration: 30, fraction: 0.5, maxDelay: 180) == nil, "scrobble: when a track counts")
+let brainz = String(data: ListenBrainz.body(PendingScrobble(artist: "A", track: "T", album: nil, duration: 200, timestamp: 1_700_000_000, targets: []), playingNow: false), encoding: .utf8) ?? ""
+check(brainz.contains(#""listen_type":"single""#) && brainz.contains(#""listened_at":1700000000"#) && brainz.contains(#""duration_ms":200000"#),
+      "listenbrainz: a single listen: \(brainz)")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)
