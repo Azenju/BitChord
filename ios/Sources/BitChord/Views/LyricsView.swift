@@ -62,6 +62,18 @@ struct LyricsStage {
     }
 }
 
+/// The half player under the portrait panel, which steps away while the
+/// words are being read (lyricsControlsOpen): reading on hides it, scrolling
+/// back up or a tap low in the panel brings it out again.
+struct LyricsControls {
+    var open: Bool
+    var reveal: () -> Void
+    var hide: () -> Void
+
+    /// How far a finger travels one way before the controls answer (CONTROLS_SCROLL_SLOP).
+    static let slop: CGFloat = 20
+}
+
 /// Which line is being sung: the last one whose stamp has passed.
 enum LyricCursor {
     static func index(_ lines: [LyricLine], atMs position: Double) -> Int {
@@ -79,6 +91,7 @@ enum LyricCursor {
 struct LyricsPanel: View {
     /// Set, the panel is the landscape stage (LyricsStage).
     var stage: LyricsStage? = nil
+    var controls: LyricsControls? = nil
     @EnvironmentObject private var player: PlayerModel
     @ObservedObject private var settings = LyricsSettings.shared
     /// While the listener scrolls, the panel stops following the song.
@@ -88,6 +101,13 @@ struct LyricsPanel: View {
     @State private var picking = false
     @State private var picks: Set<Int> = []
     @State private var sharing: LyricsShareRequest?
+    /// The panel's height, to tell a tap low in it from one high up.
+    @State private var height: CGFloat = 0
+    /// The finger's last place and its travel one way, for the controls.
+    @State private var dragY: CGFloat?
+    @State private var travel: CGFloat = 0
+
+    private static let space = "lyricsPanel"
 
     private var active: Int {
         LyricCursor.index(player.lyrics, atMs: player.lyricsMs + LyricCursor.leadMs)
@@ -104,6 +124,8 @@ struct LyricsPanel: View {
             }
             .foregroundStyle(.white.opacity(0.6))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { if let controls, !controls.open { controls.reveal() } }
         case .loaded:
             lyricsList
         }
@@ -142,11 +164,14 @@ struct LyricsPanel: View {
                             }
                         }
                         .contentShape(Rectangle())
-                        .onTapGesture {
+                        .onTapGesture(coordinateSpace: .named(Self.space)) { location in
                             if let stage {
                                 stage.onTap()
                             } else if picking {
                                 toggle(index)
+                            } else if let controls, !controls.open, location.y > height / 2 {
+                                // Low in the panel, a tap is for the controls, not a seek.
+                                controls.reveal()
                             } else {
                                 browsingUntil = .distantPast
                                 player.seekToLyric(line.time)
@@ -167,9 +192,23 @@ struct LyricsPanel: View {
                 .padding(.top, stage.map { $0.height * 0.36 } ?? 140)
                 .padding(.bottom, stage.map { $0.height * 0.64 } ?? 320)
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in
-                browsingUntil = Date().addingTimeInterval(3)
-            })
+            .coordinateSpace(.named(Self.space))
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { height = geo.size.height }
+                        .onChange(of: geo.size.height) { _, new in height = new }
+                }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 8)
+                .onChanged { drag in
+                    browsingUntil = Date().addingTimeInterval(3)
+                    steerControls(drag.translation.height)
+                }
+                .onEnded { _ in
+                    dragY = nil
+                    travel = 0
+                })
             .mask(LinearGradient(stops: [
                 .init(color: .clear, location: 0), .init(color: .black, location: 0.08),
                 .init(color: .black, location: 0.82), .init(color: .clear, location: 1),
@@ -187,7 +226,8 @@ struct LyricsPanel: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if stage != nil {
+                // The footer leaves with the controls: the panel is for reading.
+                if stage != nil || controls?.open == false {
                     EmptyView()
                 } else if picking {
                     LyricsPickBar(count: picks.count, onCancel: { endPicking() }, onShare: { share() })
@@ -200,6 +240,24 @@ struct LyricsPanel: View {
             .animation(.easeInOut(duration: 0.2), value: picking)
             .onChange(of: player.current?.videoId) { endPicking() }
             .sheet(item: $sharing) { request in LyricsShareSheet(request: request) }
+        }
+    }
+
+    /// Reading on (the finger travelling up) puts the controls away; going
+    /// back brings them out. The travel starts over when the finger turns.
+    private func steerControls(_ y: CGFloat) {
+        guard let controls, !picking else { return }
+        let delta = y - (dragY ?? y)
+        dragY = y
+        guard delta != 0 else { return }
+        if travel != 0 && (travel > 0) != (delta > 0) { travel = 0 }
+        travel += delta
+        if travel <= -LyricsControls.slop {
+            travel = 0
+            if controls.open { controls.hide() }
+        } else if travel >= LyricsControls.slop {
+            travel = 0
+            if !controls.open { controls.reveal() }
         }
     }
 

@@ -295,8 +295,31 @@ struct MusicVideoFullscreen: View {
             }
         }
         .statusBarHidden()
-        .onAppear { engine.attach(videoId: videoId, clock: clock) }
-        .onDisappear { engine.release() }
+        .onAppear {
+            engine.attach(videoId: videoId, clock: clock)
+            ScreenOrientation.landscape()
+        }
+        .onDisappear {
+            engine.release()
+            ScreenOrientation.portrait()
+        }
         .onChange(of: videoId) { _, id in engine.follow(id) }
+    }
+}
+
+/// Turns the screen for a music video, as YouTube does (ScreenOrientation):
+/// full screen asks for landscape, leaving it asks for portrait. Only a
+/// nudge: once the phone is held the other way the screen follows it again.
+@MainActor
+enum ScreenOrientation {
+    static func landscape() { request(.landscape) }
+    static func portrait() { request(.portrait) }
+
+    private static func request(_ mask: UIInterfaceOrientationMask) {
+        // A tablet's window is the listener's to turn.
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }
 }

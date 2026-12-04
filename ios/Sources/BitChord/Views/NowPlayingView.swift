@@ -27,6 +27,9 @@ struct NowPlayingView: View {
     /// The landscape lyrics' two buttons, up for a moment after a tap.
     @State private var stageChrome = false
     @State private var stageTick = 0
+    /// The half player under the portrait lyrics, away after a few seconds of reading.
+    @State private var lyricsControlsOpen = true
+    @State private var scrubbing = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
     /// A music video shows its picture, unless "Version musicale seule" plays it as audio.
@@ -65,6 +68,14 @@ struct NowPlayingView: View {
             if let song = player.current { MusicVideoFullscreen(videoId: song.videoId, clock: player.clock) }
         }
         .onChange(of: videoMode) { _, video in if !video { videoFullscreen = false } }
+        // Present on arrival, out of the way once the words are being read
+        // (LYRICS_CONTROLS_IDLE_MS); never while a finger is on the scrubber.
+        .task(id: LyricsIdle(panel: panel, open: lyricsControlsOpen, scrubbing: scrubbing)) {
+            guard panel == .lyrics, lyricsControlsOpen, !scrubbing else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            setLyricsControls(false)
+        }
         .sheet(isPresented: $partyPage) {
             NavigationStack { ListenTogetherView() }
                 .environmentObject(account)
@@ -199,14 +210,23 @@ struct NowPlayingView: View {
                         }
                     case .lyrics:
                         compactTitle.padding(.horizontal, 24).padding(.top, 6)
-                        LyricsPanel().padding(.horizontal, 24)
+                        LyricsPanel(controls: LyricsControls(
+                            open: lyricsControlsOpen,
+                            reveal: { setLyricsControls(true) },
+                            hide: { setLyricsControls(false) }
+                        ))
+                        .padding(.horizontal, 24)
                     case .queue:
                         compactTitle.padding(.horizontal, 24).padding(.top, 6)
                         QueuePanel()
                     }
                 }
                 .frame(maxHeight: .infinity)
-                controls.padding(.horizontal, 24)
+                if panel != .lyrics || lyricsControlsOpen {
+                    controls
+                        .padding(.horizontal, 24)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
             .padding(.bottom, max(geo.safeAreaInsets.bottom, 12))
         }
@@ -436,7 +456,8 @@ struct NowPlayingView: View {
                 lyricPreview.padding(.bottom, 8)
             }
             Scrubber(position: player.position, duration: player.duration, label: qualityLabel,
-                     showsTotal: showTotalDuration) { player.seek(to: $0) }
+                     showsTotal: showTotalDuration, onSeek: { player.seek(to: $0) },
+                     onScrubbing: { scrubbing = $0 })
             transport.padding(.vertical, 8)
             if !hideVolumeBar {
                 VolumeSlider().frame(height: 32).padding(.bottom, 14)
@@ -495,7 +516,10 @@ struct NowPlayingView: View {
     @ViewBuilder private var lyricPreview: some View {
         if player.lyricsState == .loaded, LyricsSettings.shared.showPreview,
            player.lyrics.contains(where: { $0.timeMs > 0 }) {
-            Button { withAnimation(.spring(duration: 0.4)) { panel = .lyrics } } label: {
+            Button {
+            lyricsControlsOpen = true
+            withAnimation(.spring(duration: 0.4)) { panel = .lyrics }
+        } label: {
                 HStack(spacing: 6) {
                     LyricStrip()
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).opacity(0.7)
@@ -645,7 +669,20 @@ struct NowPlayingView: View {
     }
 
     private func toggle(_ target: Panel) {
+        // The lyrics always arrive with the controls under them.
+        if target == .lyrics && panel != .lyrics { lyricsControlsOpen = true }
         withAnimation(.spring(duration: 0.4)) { panel = panel == target ? .artwork : target }
+    }
+
+    private func setLyricsControls(_ open: Bool) {
+        guard lyricsControlsOpen != open else { return }
+        withAnimation(.spring(duration: 0.4, bounce: 0.05)) { lyricsControlsOpen = open }
+    }
+
+    private struct LyricsIdle: Equatable {
+        var panel: Panel
+        var open: Bool
+        var scrubbing: Bool
     }
 }
 
@@ -847,6 +884,8 @@ struct Scrubber: View {
     /// The track's whole length at the end rather than the time left.
     var showsTotal = false
     let onSeek: (Double) -> Void
+    /// A finger down on the bar, and lifted.
+    var onScrubbing: ((Bool) -> Void)? = nil
     @State private var dragValue: Double?
 
     var body: some View {
@@ -866,11 +905,13 @@ struct Scrubber: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
                             guard duration > 0 else { return }
+                            if dragValue == nil { onScrubbing?(true) }
                             dragValue = min(max(gesture.location.x / geo.size.width, 0), 1) * duration
                         }
                         .onEnded { _ in
                             if let dragValue { onSeek(dragValue) }
                             dragValue = nil
+                            onScrubbing?(false)
                         }
                 )
                 .animation(.spring(duration: 0.25), value: dragValue == nil)
