@@ -77,6 +77,11 @@ struct LibraryView: View {
         .navigationTitle("Bibliothèque")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
+            // Left of the account photo, and only on Library: a history is that tab's business.
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { HistoryView() } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .accessibilityLabel("Historique")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink { SettingsLink() } label: { AccountBadge(size: 30) }
             }
@@ -266,5 +271,65 @@ struct SongListView: View {
         }
         .navigationTitle(title)
         .miniPlayerInset()
+    }
+}
+
+/// What the account has been listening to, most recent first (HistoryScreen):
+/// a plain list, tapping a row plays it with the rest of the history behind it.
+struct HistoryView: View {
+    @EnvironmentObject private var player: PlayerModel
+    @ObservedObject private var account = AccountStore.shared
+    @State private var songs: [Song] = []
+    @State private var failure: String?
+    @State private var loading = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if loading && songs.isEmpty {
+                    SongListSkeleton(count: 10)
+                } else if let failure, songs.isEmpty {
+                    MessageState(message: failure, actionLabel: "Réessayer") { Task { await load() } }
+                } else {
+                    ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
+                        SongRow(song: song)
+                            .contentShape(Rectangle())
+                            .onTapGesture { player.play(songs, startAt: index, source: "Historique") }
+                            .contextMenu { SongMenuItems(song: song) }
+                        if index < songs.count - 1 {
+                            Rectangle()
+                                .fill(Theme.outline.opacity(0.5))
+                                .frame(height: 0.5)
+                                .padding(.leading, Theme.rowDividerInset)
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 16)
+        }
+        .background(Theme.background)
+        .navigationTitle("Historique")
+        .navigationBarTitleDisplayMode(.large)
+        .refreshable { await load() }
+        .task(id: account.generation) { await load() }
+        .miniPlayerInset()
+    }
+
+    private func load() async {
+        guard account.isSignedIn else {
+            loading = false
+            songs = []
+            failure = "Connectez-vous pour voir ce que vous avez écouté"
+            return
+        }
+        loading = true
+        defer { loading = false }
+        do {
+            let fetched = try await InnerTube.shared.recentHistory()
+            songs = fetched
+            failure = fetched.isEmpty ? "Rien n'a encore été joué" : nil
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 }
