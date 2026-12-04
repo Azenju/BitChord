@@ -830,6 +830,43 @@ check(!favAfter.favourites([starred], near: favStation, excluding: []).contains 
 check(TasteRanker.favouriteInterval(discovery: 0) == 4 && TasteRanker.favouriteInterval(discovery: 0.3) == 6
       && TasteRanker.favouriteInterval(discovery: 0.95) == nil, "taste favourites: the slider sets how often")
 
+// Taste profile: artists picked by hand, and neighbours learned without genres
+let pickProfile = TasteProfile(file: nil)
+pickProfile.choose(ChosenArtist(name: "Picked Star", browseId: "UCp", thumbnailURL: nil), true)
+let pickStation = [
+    Song(videoId: "u1", title: "Unknown One", artist: "Somebody", durationText: "3:00"),
+    Song(videoId: "u2", title: "Unknown Two", artist: "Someone Else", durationText: "3:00"),
+    Song(videoId: "p1", title: "Picked Song", artist: "Picked Star", durationText: "3:00"),
+]
+let pickOrder = TasteRanker(state: pickProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+    .rank(pickStation).map(\.song.videoId)
+check(pickOrder.first == "p1", "taste picks: an artist picked by hand leads the station")
+check(pickProfile.chosenArtists.map(\.name) == ["Picked Star"], "taste picks: kept by name")
+pickProfile.choose(ChosenArtist(name: "Picked Star", browseId: "UCp", thumbnailURL: nil), false)
+check(pickProfile.chosenArtists.isEmpty, "taste picks: let go")
+
+let nearProfile = TasteProfile(file: nil)
+nearProfile.choose(ChosenArtist(name: "Picked Star", browseId: nil, thumbnailURL: nil), true)
+nearProfile.linkArtists("Picked Star", to: ["Someone Else"], now: tasteNow)
+let nearRanker = TasteRanker(state: nearProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let nearStation = [pickStation[0], pickStation[1]] + (3...6).map {
+    Song(videoId: "f\($0)", title: "Filler \($0)", artist: "Filler \($0)", durationText: "3:00")
+}
+let nearOrder = nearRanker.rank(nearStation).map(\.song.videoId)
+check(nearOrder.first == "u2", "taste neighbours: a neighbour of a loved artist moves up, genres or not")
+check(nearRanker.score(pickStation[1], position: 0, count: 1).reason == "Proche de Picked Star, que vous aimez",
+      "taste neighbours: why, by the loved artist's name")
+check(nearProfile.snapshot().links?[TasteProfile.linkKey("picked star", "someone else")] != nil
+      && TasteProfile.linkKey("b", "a") == TasteProfile.linkKey("a", "b"), "taste neighbours: one link both ways")
+
+let stationProfile = TasteProfile(file: nil)
+let seedTrack = Song(videoId: "seed", title: "Seed", artist: "Seed Artist", durationText: "3:00")
+_ = stationProfile.rerank(pickStation, TasteRequest(seedTitle: "Seed", seedArtist: seedTrack.artist), now: tasteNow)
+let weakLink = stationProfile.snapshot().links?[TasteProfile.linkKey("seed artist", "somebody")]?.score ?? 0
+stationProfile.record(.completed, song: pickStation[0], now: tasteNow)
+let strongLink = stationProfile.snapshot().links?[TasteProfile.linkKey("seed artist", "somebody")]?.score ?? 0
+check(weakLink > 0 && strongLink > weakLink + 0.5, "taste neighbours: a station links a little, a full listen confirms it")
+
 // Lock screen motion artwork: an HLS clip into one file
 let hlsBase = URL(string: "https://example.com/clip/master.m3u8")!
 let hlsMaster = """

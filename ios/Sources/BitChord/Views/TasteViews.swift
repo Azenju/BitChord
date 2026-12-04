@@ -145,6 +145,7 @@ struct RecommendationsPage: View {
     @State private var confirmReset = false
 
     private var topArtists: [(key: String, value: Double)] { TasteProfile.shared.topArtists(8) }
+    private var chosenCount: Int { Set((state.chosenArtists ?? [:]).values).count }
 
     var body: some View {
         List {
@@ -157,6 +158,15 @@ struct RecommendationsPage: View {
                 Text("Désactivées, la radio suit l'ordre de YouTube Music, comme sur Android.")
             }
             if enabled {
+                Section {
+                    NavigationLink {
+                        FavouriteArtistsPage()
+                    } label: {
+                        SettingsLabel(icon: "person.2.crop.square.stack", title: "Artistes que vous aimez",
+                                      subtitle: "Choisissez-en quelques-uns : la radio leur fera plus de place, et à ceux qui leur ressemblent",
+                                      value: chosenCount > 0 ? "\(chosenCount)" : nil)
+                    }
+                }
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsLabel(icon: "safari", title: "Découverte",
@@ -226,5 +236,177 @@ struct RecommendationsPage: View {
         } message: {
             Text("Les recommandations repartiront de zéro.")
         }
+    }
+}
+
+/// One artist on "Artistes que vous aimez".
+private struct ArtistChoice: Identifiable, Hashable {
+    var name: String
+    var browseId: String?
+    var thumbnailURL: URL?
+
+    var id: String { QueueBuilder.artistSet(name).sorted().joined(separator: "+") }
+    var chosen: ChosenArtist { ChosenArtist(name: name, browseId: browseId, thumbnailURL: thumbnailURL) }
+}
+
+/// "Artistes que vous aimez" (Spotify's picker): a grid of artists to tap;
+/// each one picked brings in a few like it, from YouTube Music's "Fans might
+/// also like". Picked artists count as loved by the recommendations, for good.
+struct FavouriteArtistsPage: View {
+    @State private var artists: [ArtistChoice] = []
+    @State private var chosen: Set<String> = []
+    @State private var query = ""
+    @State private var results: [ArtistChoice]?
+    @State private var searching = false
+    @State private var expanding: Set<String> = []
+    @State private var expanded: Set<String> = []
+
+    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 130), spacing: 14)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Touchez les artistes que vous aimez. Chacun en fait apparaître d'autres du même genre, et la radio leur fera plus de place.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                if let results {
+                    grid(results, title: results.isEmpty ? "Aucun artiste trouvé" : "Résultats")
+                }
+                if results == nil || !artists.isEmpty {
+                    grid(artists, title: results == nil ? nil : "Vos artistes")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 32)
+        }
+        .navigationTitle("Artistes que vous aimez")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "Chercher un artiste")
+        .onSubmit(of: .search) { Task { await search() } }
+        .onChange(of: query) { _, text in if text.isEmpty { results = nil } }
+        .overlay { if searching { ProgressView() } }
+        .task { await loadStart() }
+    }
+
+    @ViewBuilder private func grid(_ list: [ArtistChoice], title: String?) -> some View {
+        if let title {
+            Text(title).font(.headline).padding(.horizontal, 4)
+        }
+        LazyVGrid(columns: columns, spacing: 18) {
+            ForEach(list) { artist in
+                ArtistBubble(artist: artist, picked: chosen.contains(artist.id), loading: expanding.contains(artist.id))
+                    .onTapGesture { toggle(artist) }
+            }
+        }
+    }
+
+    /// The artists picked so far, then the ones most listened to, then the starred tracks' artists.
+    private func loadStart() async {
+        guard artists.isEmpty else { return }
+        let picked = TasteProfile.shared.chosenArtists.map { ArtistChoice(name: $0.name, browseId: $0.browseId, thumbnailURL: $0.thumbnailURL) }
+        chosen = Set(picked.map(\.id))
+        let top = await Task.detached(priority: .userInitiated) {
+            ListeningStats.shared.summary(.allTime).artists.prefix(40)
+                .map { ArtistChoice(name: $0.title, browseId: $0.browseId, thumbnailURL: $0.artworkURL) }
+        }.value
+        let fromStars = LibraryStore.shared.liked.compactMap { song -> ArtistChoice? in
+            guard !song.artist.isEmpty else { return nil }
+            let name = ArtistCredits.credits(song).first?.name ?? song.artist
+            return ArtistChoice(name: name, browseId: song.artistId, thumbnailURL: ArtistFacts.shared.image(for: name))
+        }
+        var seen = Set<String>()
+        artists = (picked + top + fromStars).filter { !$0.id.isEmpty && seen.insert($0.id).inserted }.prefix(60).map { $0 }
+    }
+
+    private func search() async {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { results = nil; return }
+        searching = true
+        defer { searching = false }
+        let page = try? await InnerTube.shared.searchPage(text, filter: .artists)
+        results = (page?.rows ?? []).compactMap { row -> ArtistChoice? in
+            guard case .browse(let item) = row, item.browseId.hasPrefix("UC") else { return nil }
+            return ArtistChoice(name: item.title, browseId: item.browseId, thumbnailURL: item.thumbnailURL)
+        }.filter { !$0.id.isEmpty }
+    }
+
+    private func toggle(_ artist: ArtistChoice) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        let picking = !chosen.contains(artist.id)
+        withAnimation(.spring(duration: 0.3)) {
+            if picking { chosen.insert(artist.id) } else { chosen.remove(artist.id) }
+        }
+        TasteProfile.shared.choose(artist.chosen, picking)
+        guard picking else { return }
+        // A search result joins the grid, at the front.
+        if !artists.contains(where: { $0.id == artist.id }) {
+            withAnimation(.spring(duration: 0.35)) { artists.insert(artist, at: 0) }
+        }
+        Task { await bringRelated(artist) }
+    }
+
+    /// YouTube Music's "Fans might also like" for the artist, set in right after it.
+    private func bringRelated(_ artist: ArtistChoice) async {
+        guard let browseId = artist.browseId, !expanded.contains(artist.id) else { return }
+        expanding.insert(artist.id)
+        defer { expanding.remove(artist.id) }
+        guard let page = try? await InnerTube.shared.artistLanding(browseId) else { return }
+        let shelf = page.sections.first { shelf in
+            !shelf.items.isEmpty && shelf.items.allSatisfy { $0.browseId?.hasPrefix("UC") == true }
+        }
+        let related = (shelf?.items ?? []).map { ArtistChoice(name: $0.title, browseId: $0.browseId, thumbnailURL: $0.thumbnailURL) }
+        guard !related.isEmpty else { return }
+        expanded.insert(artist.id)
+        TasteProfile.shared.linkArtists(artist.name, to: related.map(\.name))
+        let shown = Set(artists.map(\.id))
+        let fresh = related.filter { !$0.id.isEmpty && !shown.contains($0.id) && $0.id != artist.id }.prefix(6)
+        guard !fresh.isEmpty else { return }
+        let at = (artists.firstIndex { $0.id == artist.id } ?? -1) + 1
+        withAnimation(.spring(duration: 0.45)) { artists.insert(contentsOf: fresh, at: at) }
+    }
+}
+
+/// A round photo with the name under it; a check once picked.
+private struct ArtistBubble: View {
+    let artist: ArtistChoice
+    let picked: Bool
+    let loading: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                CachedAsyncImage(url: artist.thumbnailURL.map(largeArtwork)) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ZStack {
+                        Circle().fill(Color.secondary.opacity(0.2))
+                        Text(String(artist.name.prefix(1)).uppercased())
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 96, height: 96)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Theme.primary, lineWidth: picked ? 3 : 0))
+                .scaleEffect(picked ? 0.94 : 1)
+                if picked {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 26))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.black, Color.white)
+                        .transition(.scale.combined(with: .opacity))
+                } else if loading {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Text(artist.name)
+                .font(.system(size: 13, weight: picked ? .semibold : .regular))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 110)
+        }
+        .contentShape(Rectangle())
+        .animation(.spring(duration: 0.3), value: picked)
     }
 }

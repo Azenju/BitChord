@@ -979,7 +979,7 @@ final class PlayerModel: ObservableObject {
     /// What the station is asked for, while the option is on.
     private func tasteRequest(seed: Song) -> TasteRequest? {
         guard learning else { return nil }
-        return TasteRequest(context: listeningContext, avoidArtists: moodAvoid, seedTitle: seed.title)
+        return TasteRequest(context: listeningContext, avoidArtists: moodAvoid, seedTitle: seed.title, seedArtist: seed.artist)
     }
 
     /// The track that stops, judged as it stops: heard through, or skipped
