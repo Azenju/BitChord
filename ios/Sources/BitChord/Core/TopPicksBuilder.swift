@@ -212,7 +212,8 @@ struct ArtistLanding {
     var shuffle: WatchTarget?
 }
 
-struct ArtistRef: Hashable {
+/// One credited artist, and the channel they open when YouTube linked one.
+struct ArtistRef: Hashable, Codable {
     var name: String
     var browseId: String?
 }

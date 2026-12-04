@@ -722,5 +722,16 @@ check(LyricsTranslation.hasNonLatinLetters("こんにちは") && LyricsTranslati
 check(!LyricsTranslation.hasNonLatinLetters("Déjà vu, œuvre, Straße — 1, 2, 3 ♪")
       && !LyricsTranslation.hasNonLatinLetters(""), "romanization: accented Latin and punctuation need nothing")
 
+// Artist credits: each linked name opens its own page
+let creditRefs = [ArtistRef(name: "Bedoes 2115", browseId: "UC1"), ArtistRef(name: "Lanek", browseId: "UC2")]
+let creditSegs = ArtistCredits.segments("Bedoes 2115 & lanek", creditRefs)
+check(creditSegs.map(\.text) == ["Bedoes 2115", " & ", "lanek"] && creditSegs[2].credit?.browseId == "UC2"
+      && creditSegs[1].credit == nil, "credits: names cut out of the line, its own spelling kept")
+let creditSplit = ArtistCredits.credits(artist: "CBW, Monday Waxie & slowez", artists: nil, primaryArtistId: "UC9")
+check(creditSplit.map(\.name) == ["CBW", "Monday Waxie", "slowez"] && creditSplit.map(\.browseId) == ["UC9", nil, nil],
+      "credits: an unlinked line splits on its joiners, the id kept for the lead only")
+check(ArtistCredits.credits(artist: "x", artists: creditRefs, primaryArtistId: nil) == creditRefs,
+      "credits: linked artists win over the line")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

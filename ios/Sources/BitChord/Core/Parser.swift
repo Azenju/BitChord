@@ -44,6 +44,12 @@ enum Parser {
 
     // MARK: Songs
 
+    /// The linked runs of a byline as credits; nil when there are none.
+    private static func artistRefs(_ runs: [JSON]) -> [ArtistRef]? {
+        let refs = runs.compactMap { run in run.s("text").map { ArtistRef(name: $0, browseId: run.browseId) } }
+        return refs.isEmpty ? nil : refs
+    }
+
     /// One `musicResponsiveListItemRenderer` row as a playable song.
     static func song(
         from renderer: JSON,
@@ -66,10 +72,11 @@ enum Parser {
             .filter { !$0.isEmpty }
 
         let allRuns = columns.flatMap { $0.a("runs") }
-        let linkedArtists = subtitleRuns.filter { run in
+        let linkedRuns = subtitleRuns.filter { run in
             guard let id = run.browseId else { return false }
             return id.hasPrefix("UC") || id.hasPrefix("FEmusic_library_privately_owned_artist")
-        }.compactMap { $0.s("text") }
+        }
+        let linkedArtists = linkedRuns.compactMap { $0.s("text") }
         let albumRun = allRuns.first { $0.browseId?.hasPrefix("MPRE") == true }
         let album = albumRun?.s("text")
         let artistId = subtitleRuns.first { $0.browseId?.hasPrefix("UC") == true }?.browseId
@@ -105,7 +112,8 @@ enum Parser {
             albumId: albumRun?.browseId,
             setVideoId: renderer.o("playlistItemData")?.s("playlistSetVideoId"),
             explicit: JSONWalk.collect(renderer, "musicInlineBadgeRenderer")
-                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil
+                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil,
+            artists: artistRefs(linkedRuns)
         )
     }
 
@@ -350,7 +358,8 @@ enum Parser {
             artistId: linked.first?.browseId,
             albumId: albumRun?.browseId,
             explicit: JSONWalk.collect(badges, "musicInlineBadgeRenderer")
-                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil
+                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil,
+            artists: artistRefs(linked)
         )
     }
 
@@ -710,7 +719,8 @@ enum Parser {
             artistId: byline.first { $0.browseId?.hasPrefix("UC") == true }?.browseId,
             albumId: albumRun?.browseId,
             explicit: JSONWalk.collect(renderer, "musicInlineBadgeRenderer")
-                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil
+                .contains { $0.o("icon")?.s("iconType") == "MUSIC_EXPLICIT_BADGE" } ? true : nil,
+            artists: artistRefs(byline.filter { $0.browseId?.hasPrefix("UC") == true })
         )
     }
 

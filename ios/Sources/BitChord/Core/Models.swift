@@ -16,6 +16,8 @@ struct Song: Identifiable, Hashable, Codable {
     var setVideoId: String? = nil
     /// Marked explicit by YouTube Music (optional so older saves still decode).
     var explicit: Bool? = nil
+    /// Every linked artist in the byline, each opening their own page.
+    var artists: [ArtistRef]? = nil
 
     var id: String { videoId }
     var isExplicit: Bool { explicit == true }

@@ -479,10 +479,17 @@ struct NowPlayingView: View {
                                     color: .white, enabled: panel == .artwork) { titleCrawls = $0 }
                     }
                     .opensPage(song.albumId.map { BrowseRoute(browseId: $0, title: song.album ?? song.title) })
+                    // Several linked artists: each name opens its own page (ArtistCreditsMarquee).
+                    let credits = ArtistCredits.credits(song)
+                    let several = credits.filter { $0.browseId != nil }.count > 1
                     MarqueeText(text: song.artist, font: .system(size: 20, weight: .medium), tracking: -0.3,
                                 color: .white.opacity(0.55), enabled: panel == .artwork,
-                                startDelay: titleCrawls ? MarqueeText.artistStagger : 0)
-                        .opensPage(song.artistId.map { BrowseRoute(browseId: $0, title: song.artist) })
+                                startDelay: titleCrawls ? MarqueeText.artistStagger : 0,
+                                segments: several ? ArtistCredits.segments(song.artist, credits) : nil,
+                                onCredit: { credit in
+                                    if let id = credit.browseId { Navigator.shared.open(BrowseRoute(browseId: id, title: credit.name)) }
+                                })
+                        .opensPage(several ? nil : song.artistId.map { BrowseRoute(browseId: $0, title: song.artist) })
                 }
                 .id(song.videoId)
                 Spacer(minLength: 0)

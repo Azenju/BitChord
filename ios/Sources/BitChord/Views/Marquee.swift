@@ -16,6 +16,10 @@ struct MarqueeText: View {
     var startDelay: Double = 0
     /// Whether this line crawls at all, for a sibling to stagger behind it.
     var onOverflowChange: ((Bool) -> Void)? = nil
+    /// The line cut into credits, each name opening its own artist
+    /// (ArtistCreditsMarquee); nil draws it as one piece.
+    var segments: [CreditSegment]? = nil
+    var onCredit: ((ArtistRef) -> Void)? = nil
 
     @State private var textWidth: CGFloat = 0
     @State private var boxWidth: CGFloat = 0
@@ -73,12 +77,37 @@ struct MarqueeText: View {
             .accessibilityLabel(text)
     }
 
-    private var label: some View {
-        Text(text)
+    @ViewBuilder private var label: some View {
+        if let segments, segments.contains(where: { $0.credit?.browseId != nil }) {
+            HStack(spacing: 0) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    if let credit = segment.credit, credit.browseId != nil {
+                        piece(segment.text)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onCredit?(credit) }
+                            .accessibilityAddTraits(.isLink)
+                    } else {
+                        piece(segment.text)
+                    }
+                }
+            }
+        } else {
+            Text(text)
+                .font(font)
+                .tracking(tracking)
+                .foregroundStyle(color)
+                .lineLimit(1)
+        }
+    }
+
+    /// One stretch, its spaces kept unbreakable so none is lost at a seam.
+    private func piece(_ text: String) -> some View {
+        Text(verbatim: text.replacingOccurrences(of: " ", with: "\u{00A0}"))
             .font(font)
             .tracking(tracking)
             .foregroundStyle(color)
             .lineLimit(1)
+            .fixedSize()
     }
 
     @ViewBuilder private func mask(moved: CGFloat, travel: CGFloat) -> some View {
