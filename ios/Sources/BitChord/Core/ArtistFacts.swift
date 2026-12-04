@@ -42,6 +42,9 @@ final class ArtistFacts: @unchecked Sendable {
     private let state = Locked(State())
     /// Told when an answer lands, so an open Replay draws it.
     var onChange: (@Sendable () -> Void)?
+    /// Set by the app at launch: until then nothing is asked (tools and
+    /// tests read the stats without reaching the network).
+    var lookupsEnabled = false
 
     init(file: URL) {
         self.file = file
@@ -90,7 +93,7 @@ final class ArtistFacts: @unchecked Sendable {
     /// An artist was played, or shown without a picture: looked up if anything is missing.
     func noticed(_ artist: String, now: Date = Date()) {
         let key = Self.key(artist)
-        guard !key.isEmpty, key.count <= Self.maxNameLength else { return }
+        guard lookupsEnabled, !key.isEmpty, key.count <= Self.maxNameLength else { return }
         loadIfNeeded()
         let genresWanted = Self.genresAvailable
         let start = state.withLock { state -> Bool in

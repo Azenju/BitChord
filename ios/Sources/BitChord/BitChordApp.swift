@@ -24,6 +24,7 @@ struct BitChordApp: App {
     init() {
         // Artwork is fetched again and again while scrolling; keep it around.
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
+        ArtistFacts.shared.lookupsEnabled = true
     }
 
     var body: some Scene {
