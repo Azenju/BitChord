@@ -59,7 +59,9 @@ struct ExploreView: View {
         .background(Theme.background)
         .navigationTitle("Explorer")
         .refreshable { await load() }
-        .task { if moods.isEmpty { await load() } }
+        // Back on the tab, covers whose search was cut short (the tab left
+        // mid-way cancels its task) are looked for again.
+        .task { if moods.isEmpty { await load() } else { await loadArtwork() } }
         .browseDestinations()
         .miniPlayerInset()
     }
@@ -77,9 +79,10 @@ struct ExploreView: View {
             }
             // A refresh keeps the covers already found.
             let known = Dictionary(moods.map { ($0.key, $0.thumbnailURL) }, uniquingKeysWith: { a, _ in a })
+            let saved = Self.savedCovers
             moods = items.map { item in
                 var item = item
-                item.thumbnailURL = known[item.key] ?? nil
+                item.thumbnailURL = (known[item.key] ?? nil) ?? saved[item.key].flatMap(URL.init(string:))
                 return item
             }
             phase = .loaded
@@ -89,9 +92,22 @@ struct ExploreView: View {
         }
     }
 
+    /// The covers found before, by category: there at once on the next launch.
+    private static let coversKey = "explore.covers"
+    private static var savedCovers: [String: String] {
+        UserDefaults.standard.dictionary(forKey: coversKey) as? [String: String] ?? [:]
+    }
+
+    private static func saveCovers(_ moods: [MoodItem]) {
+        var map = savedCovers
+        for mood in moods { if let url = mood.thumbnailURL { map[mood.key] = url.absoluteString } }
+        UserDefaults.standard.set(map, forKey: coversKey)
+    }
+
     /// Category buttons carry no picture: each takes the first cover of the
     /// shelves it opens, four requests at a time.
     private func loadArtwork() async {
+        defer { Self.saveCovers(moods) }
         let wanted = moods.filter { $0.thumbnailURL == nil && $0.params != nil }
         await withTaskGroup(of: (String, URL?).self) { group in
             var pending = wanted.makeIterator()
