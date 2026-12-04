@@ -240,5 +240,47 @@ check(recents.count == 20 && recents.first?.id == "ID10" && recents.filter { $0.
 check(SearchHistoryEntry(id: "MPSPPshow", title: "t", subtitle: "", artworkURL: nil, entityType: .track).corrected.entityType == .other
       && SearchHistoryEntry(id: "q:abc", title: "abc", subtitle: "", artworkURL: nil, entityType: .track).song == nil, "recents: shows and raw queries")
 
+// Motion artwork
+check(Canvas.fold("Beyoncé - CRAZY IN LOVE (feat. JAY-Z)") == "beyonce crazy in love feat jay z", "canvas: titles folded")
+check(Canvas.splitArtists("Daft Punk feat. Pharrell Williams & Nile Rodgers") == ["daft punk", "pharrell williams", "nile rodgers"],
+      "canvas: credits split: \(Canvas.splitArtists("Daft Punk feat. Pharrell Williams & Nile Rodgers"))")
+check(Canvas.cleaned("Get Lucky (Official Video) | Daft Punk") == "Get Lucky", "canvas: YouTube packaging dropped")
+let clip = CanvasArtwork(url: URL(string: "https://a/c.mp4")!, title: "Get Lucky", artist: "Daft Punk, Pharrell Williams", album: "Random Access Memories")
+check(clip.matches(title: "GET LUCKY", artist: "Daft Punk", album: nil)
+      && !clip.matches(title: "Get Lucky", artist: "Justice", album: nil)
+      && !clip.matches(title: "Get Lucky", artist: "Daft Punk", album: "Discovery")
+      && !clip.matches(title: "Lose Yourself to Dance", artist: "Daft Punk", album: nil), "canvas: a clip is re-checked against the track")
+let exactHit = json(#"{"attributes":{"name":"Get Lucky","artistName":"Daft Punk & Pharrell Williams","albumName":"Random Access Memories"}}"#)
+let remixHit = json(#"{"attributes":{"name":"Get Lucky (Remix)","artistName":"Daft Punk","albumName":"Random Access Memories"}}"#)
+let otherArtistHit = json(#"{"attributes":{"name":"Get Lucky","artistName":"Justice","albumName":"Random Access Memories"}}"#)
+let playlistHit = json(#"{"attributes":{"name":"Get Lucky","artistName":"Daft Punk","albumName":"Daft Punk Essentials"}}"#)
+check(AppleMusicCanvas.score(exactHit, title: "Get Lucky", artist: "Daft Punk", album: nil) == 25
+      && AppleMusicCanvas.score(exactHit, title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories") == 45
+      && AppleMusicCanvas.score(remixHit, title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories") == 31,
+      "canvas: Apple hits scored: \(String(describing: AppleMusicCanvas.score(remixHit, title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories")))")
+check(AppleMusicCanvas.score(otherArtistHit, title: "Get Lucky", artist: "Daft Punk", album: nil) == nil
+      && AppleMusicCanvas.score(playlistHit, title: "Get Lucky", artist: "Daft Punk", album: nil) == nil, "canvas: wrong artist and compilations refused")
+let motion = json(#"{"motionDetailSquare":{"video":"https://a/sq.m3u8"},"motionDetailTall":{"video":"https://a/tall.m3u8"}}"#)
+let urls = AppleMusicCanvas.motionURLs(motion)
+check(urls?.0.absoluteString == "https://a/sq.m3u8" && urls?.1?.absoluteString == "https://a/tall.m3u8"
+      && AppleMusicCanvas.tallURL(motion)?.absoluteString == "https://a/tall.m3u8", "canvas: square first, tall behind it")
+check(AppleMusicCanvas.albumId(json(#"{"relationships":{"albums":{"data":[{"id":"617154241"}]}}}"#)) == "617154241"
+      && AppleMusicCanvas.albumId(json(#"{"relationships":{"albums":{"data":[{"id":"pl.abc"}]}}}"#)) == nil
+      && AppleMusicCanvas.albumId(json(#"{"attributes":{"url":"https://music.apple.com/us/album/get-lucky/617154241?i=617154366"}}"#)) == "617154241",
+      "canvas: the song's album id")
+let webToken = "eyJhbGciOiJFUzI1NiIsImtpZCI6IldlYlBsYXlLaWQifQ.eyJpc3MiOiJBTVBXZWJQbGF5IiwiZXhwIjoyMDAwMDAwMDAwfQ.sig"
+let otherToken = "eyJhbGciOiJFUzI1NiIsImtpZCI6Ik90aGVyIn0.eyJpc3MiOiJ4IiwiZXhwIjoxNzAwMDAwMDAwfQ.sig"
+check(AppleMusicCanvas.isWebPlayerToken(webToken) && !AppleMusicCanvas.isWebPlayerToken(otherToken)
+      && AppleMusicCanvas.expiry(webToken) == Date(timeIntervalSince1970: 2_000_000_000), "canvas: the web player's token and its expiry")
+check(AppleMusicCanvas.matches(#"ey[A-Za-z0-9_-]+\.ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"#, in: "x=\"\(webToken)\";") == [webToken], "canvas: token picked out of a script")
+check(TidalCanvas.coverURL("1a2b-3c4d-5e6f-7a8b-9c0d")?.absoluteString == "https://resources.tidal.com/videos/1a2b/3c4d/5e6f/7a8b/9c0d/1280x1280.mp4"
+      && TidalCanvas.coverURL("1a2b-3c4d") == nil, "canvas: Tidal video cover path")
+check(TidalCanvas.isMatch("Get Lucky", ["Daft Punk", "Pharrell Williams"], want: "get lucky", wantArtist: "Daft Punk")
+      && !TidalCanvas.isMatch("Get Lucky (Remix)", ["Daft Punk"], want: "Get Lucky", wantArtist: "Daft Punk"), "canvas: Tidal match")
+let community = CommunityCanvas.parse(json(#"{"items":[{"song":"Blinding Lights","artist":"The Weeknd","album":"After Hours","url":"https://c/1.mp4"},{"song":"Nope","artist":"X"}]}"#)["items"] as! [JSON])
+check(community.count == 1, "canvas: community entries without a clip skipped")
+check(CommunityCanvas.find(in: community, title: "Blinding Lights (Official Audio)", artist: "The Weeknd", album: nil)?.url.absoluteString == "https://c/1.mp4"
+      && CommunityCanvas.find(in: community, title: "Blinding Lights", artist: "The Weeknd", album: "Dawn FM") == nil, "canvas: community index matched")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)
