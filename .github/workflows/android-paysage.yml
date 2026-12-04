@@ -39,7 +39,9 @@ jobs:
           echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
 
       # One signing key kept from run to run, so a newer APK installs over the
-      # previous one without uninstalling it first.
+      # previous one without uninstalling it first. Its lasting home is the
+      # ANDROID_PAYSAGE_KEYSTORE secret (the .jks, base64); the cache only
+      # bridges until that secret is set.
       - name: Restore the signing key
         id: key
         uses: actions/cache@v4
@@ -47,8 +49,44 @@ jobs:
           path: signing/paysage.jks
           key: android-paysage-signing-v1
 
+      - name: Use the signing key from the secret
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_PAYSAGE_KEYSTORE }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || exit 0
+          mkdir -p signing
+          echo "$KEYSTORE_BASE64" | base64 -d > signing/paysage.jks
+
+      # One-off: the cached key, sealed for its keeper so it can be saved as
+      # the secret above. Only the private key's holder can open it.
+      - name: Seal the signing key for safekeeping
+        if: steps.key.outputs.cache-hit == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_SECRET: ${{ secrets.ANDROID_PAYSAGE_KEYSTORE != '' }}
+        run: |
+          [ "$HAS_SECRET" != "true" ] || exit 0
+          cat > export.pub.pem <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAoHur/e0GOppAEws8X18/
+          TEYbTR1qeJzrKZZ4MAmWeEkyF4wR+3sEwDzF4OXwFgYiNszJtzLxZVxlLMhEw3um
+          Wj4JfJIp7BcsJ5tfn+bq8WifHI+c2M3Z3K7A5ys3vqSrYaUM/MN9bEZM50O7NZnB
+          UTXl4uyntkyDl/66ZFhb7c04XpY1stgzBaKp/kv53Zdono3VuqQwtB6P47sSfsXE
+          KcHdA2GgyjRm+gQ4uS0cunoxSDs+K7y6l0FY+ZUDkMnJHh6I/a57dREnHucFriWD
+          OgAUlFUNiTVfxz+cTls8hobntsm72ouIPfHkCO2bUUXuPYFDRiKHqYw8yYiNXAcQ
+          YYdxycrIRNcgOtN83r5YkA2bHR7B6NXad1J2N6QQMU/jvbvFhbxQjx6agdkOM3R9
+          pGEr0NCXg+GhJK+tXNXmIyLEPAm9Pa+B5t9gCtWmEUokpvNBJo1T/7s+3WmIVbqf
+          8AFdJ00fgcOY5iOtxcT42UmVGqvBWseIGRlJi17dt99FAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+          openssl rand -hex 32 > export.key
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in signing/paysage.jks -out key-export.jks.enc -pass file:export.key
+          openssl pkeyutl -encrypt -pubin -inkey export.pub.pem -pkeyopt rsa_padding_mode:oaep -in export.key -out key-export.pass.enc
+          rm export.key
+          gh release upload android-paysage key-export.jks.enc key-export.pass.enc --clobber
+
       - name: Make the signing key
-        if: steps.key.outputs.cache-hit != 'true'
+        if: steps.key.outputs.cache-hit != 'true' && hashFiles('signing/paysage.jks') == ''
         run: |
           mkdir -p signing
           keytool -genkeypair -v -keystore signing/paysage.jks -storetype PKCS12 \
