@@ -1419,7 +1419,9 @@ private struct QueuePanel: View {
                             Label(swipeToPlayNext ? "Lire ensuite" : "Ajouter à la file",
                                   systemImage: swipeToPlayNext ? "text.line.first.and.arrowtriangle.forward" : "text.badge.plus")
                         }
-                        .tint(Theme.primary)
+                        // Not Theme.primary: white in the player, so the white
+                        // label vanished into a blank pill (IMG_0439).
+                        .tint(Color(hex: 0x5B6CE3))
                     }
                 }
         }
