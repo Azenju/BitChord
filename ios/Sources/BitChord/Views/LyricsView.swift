@@ -48,7 +48,8 @@ struct LyricMetrics {
 }
 
 /// The lyrics alone, large, filling a landscape screen: no source, no
-/// buttons, no picking; a tap anywhere is handed back to whoever shows it.
+/// buttons, no picking. A tap on a line goes to it, as in portrait; a tap
+/// anywhere else is handed back to whoever shows the stage.
 struct LyricsStage {
     /// The lead line's point size.
     var size: CGFloat
@@ -165,9 +166,7 @@ struct LyricsPanel: View {
                         }
                         .contentShape(Rectangle())
                         .onTapGesture(coordinateSpace: .named(Self.space)) { location in
-                            if let stage {
-                                stage.onTap()
-                            } else if picking {
+                            if picking {
                                 toggle(index)
                             } else if let controls, !controls.open, location.y > height / 2 {
                                 // Low in the panel, a tap is for the controls, not a seek.
