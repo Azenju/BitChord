@@ -53,6 +53,10 @@ struct LyricsPanel: View {
     /// While the listener scrolls, the panel stops following the song.
     @State private var browsingUntil = Date.distantPast
     @State private var choosingSource = false
+    /// Choosing lines to put on a share card (LyricsPicker), by index.
+    @State private var picking = false
+    @State private var picks: Set<Int> = []
+    @State private var sharing: LyricsShareRequest?
 
     private var active: Int {
         LyricCursor.index(player.lyrics, atMs: player.lyricsMs + LyricCursor.leadMs)
@@ -89,10 +93,31 @@ struct LyricsPanel: View {
                             blurInactive: settings.blurInactive
                         )
                         .id(line.id)
+                        .background {
+                            if picking && picks.contains(index) {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.white.opacity(0.12))
+                                    .padding(.horizontal, -10)
+                                    .padding(.top, -6)
+                                    .padding(.bottom, 24)
+                            }
+                        }
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            browsingUntil = .distantPast
-                            player.seekToLyric(line.time)
+                            if picking {
+                                toggle(index)
+                            } else {
+                                browsingUntil = .distantPast
+                                player.seekToLyric(line.time)
+                            }
+                        }
+                        .onLongPressGesture(minimumDuration: 0.4) {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            if !picking {
+                                picks = []
+                                picking = true
+                            }
+                            if !picks.contains(index) { toggle(index) }
                         }
                     }
                 }
@@ -107,7 +132,8 @@ struct LyricsPanel: View {
                 .init(color: .black, location: 0.82), .init(color: .clear, location: 1),
             ], startPoint: .top, endPoint: .bottom))
             .onChange(of: current) { _, index in
-                guard Date() > browsingUntil, lines.indices.contains(index) else { return }
+                // Picking holds the panel still, so the reader can choose.
+                guard !picking, Date() > browsingUntil, lines.indices.contains(index) else { return }
                 withAnimation(.spring(duration: 0.55, bounce: 0.08)) {
                     proxy.scrollTo(lines[index].id, anchor: UnitPoint(x: 0.5, y: 0.22))
                 }
@@ -117,8 +143,49 @@ struct LyricsPanel: View {
                     proxy.scrollTo(lines[current].id, anchor: UnitPoint(x: 0.5, y: 0.22))
                 }
             }
-            .overlay(alignment: .bottomTrailing) { footer }
+            .overlay(alignment: .bottomTrailing) {
+                if picking {
+                    LyricsPickBar(count: picks.count, onCancel: { endPicking() }, onShare: { share() })
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    footer
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: picking)
+            .onChange(of: player.current?.videoId) { endPicking() }
+            .sheet(item: $sharing) { request in LyricsShareSheet(request: request) }
         }
+    }
+
+    /// Adds or drops a line, within what one card holds.
+    private func toggle(_ index: Int) {
+        let lines = player.lyrics
+        guard lines.indices.contains(index), !lines[index].isGap else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        if picks.contains(index) {
+            picks.remove(index)
+            return
+        }
+        let taken = picks.reduce(0) { $0 + (lines.indices.contains($1) ? lines[$1].text.count : 0) }
+        guard LyricsShareRequest.fits(taken: taken, lines[index].text) else {
+            Navigator.shared.show("La carte est pleine")
+            return
+        }
+        picks.insert(index)
+    }
+
+    private func endPicking() {
+        picking = false
+        picks = []
+    }
+
+    private func share() {
+        guard let song = player.current, !picks.isEmpty else { return }
+        let lines = LyricsShareRequest.lines(player.lyrics, picks: picks, translations: player.translations)
+        guard !lines.isEmpty else { return }
+        sharing = LyricsShareRequest(song: song, lines: lines)
+        endPicking()
     }
 
     /// Where the lyrics came from, and the translate switch.
@@ -145,6 +212,11 @@ struct LyricsPanel: View {
             if player.translating {
                 ProgressView().tint(.white).scaleEffect(0.8)
             }
+            GlassCircleButton(systemImage: "square.and.arrow.up", size: 38, glyph: 16) {
+                picks = []
+                picking = true
+            }
+            .accessibilityLabel("Partager les paroles")
             GlassCircleButton(systemImage: "character.bubble", size: 38, glyph: 16,
                               active: settings.autoTranslate) {
                 settings.autoTranslate.toggle()
