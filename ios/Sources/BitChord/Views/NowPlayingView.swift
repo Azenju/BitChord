@@ -133,6 +133,9 @@ struct NowPlayingView: View {
                                         .padding(.horizontal, 24)
                                         .padding(.bottom, 8)
                                 }
+                                if let song = player.current {
+                                    BestPartPill(song: song).padding(.bottom, 8)
+                                }
                             }
                         case .lyrics:
                             compactTitle.padding(.horizontal, 24).padding(.top, 6)
@@ -933,4 +936,70 @@ private struct AirPlayButton: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+/// "Meilleur passage" (BestPartPill): a glass pill at the sleeve's foot that
+/// jumps to the most replayed stretch of the track, while it is still ahead.
+/// A track with no best part known never shows it, rather than guessing.
+private struct BestPartPill: View {
+    let song: Song
+    @EnvironmentObject private var player: PlayerModel
+    @AppStorage(AppPrefs.showBestPart) private var enabled = true
+    @State private var startMs: Int?
+    /// Having been heard is what puts the button away, for this track.
+    @State private var heard = false
+
+    private var ahead: Bool {
+        guard let startMs else { return false }
+        return player.position * 1000 < Double(startMs) - 400
+    }
+
+    var body: some View {
+        Group {
+            if enabled, let startMs, ahead, !heard {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    heard = true
+                    player.seek(to: Double(startMs) / 1000)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "music.note").font(.system(size: 13, weight: .semibold))
+                        Text("Meilleur passage").font(.system(size: 14, weight: .bold)).lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 15)
+                    .padding(.vertical, 7)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassCapsule(interactive: true)
+                .accessibilityLabel("Aller au meilleur passage")
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.28), value: enabled && startMs != nil && ahead && !heard)
+        .task(id: "\(song.videoId)|\(player.lyrics.count)|\(enabled)") {
+            if startMs == nil || player.lyrics.isEmpty == false { await find() }
+        }
+        .onChange(of: song.videoId) {
+            startMs = nil
+            heard = false
+        }
+        .onChange(of: player.position) {
+            // Only a playhead inside the best part counts as hearing it.
+            guard let startMs else { return }
+            let ms = player.position * 1000
+            if ms >= Double(startMs) - 400 && ms <= Double(startMs) + 20_000 { heard = true }
+        }
+    }
+
+    private func find() async {
+        guard enabled, !LocalLibrary.isLocal(song.videoId) else { return }
+        let heat = await BestPart.heatmap(for: song.videoId)
+        guard !Task.isCancelled, player.current?.videoId == song.videoId else { return }
+        let duration = Int((song.durationSeconds ?? player.duration) * 1000)
+        let pick = BestPart.pick(heat, lines: player.lyrics, durationMs: duration)
+        startMs = pick.source == .fallback ? nil : pick.startMs
+    }
 }

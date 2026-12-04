@@ -558,6 +558,11 @@ final class InnerTube: @unchecked Sendable {
         try await post("next", extra: ["videoId": videoId, "playlistId": "RDAMVM\(videoId)", "isAudioOnly": true])
     }
 
+    /// youtube.com's own watch page answer, which carries the "Most replayed" markers.
+    func webNext(videoId: String) async throws -> JSON {
+        try await post("next", client: .web, host: ClientInfo.wwwOrigin, anonymous: true, extra: ["videoId": videoId])
+    }
+
     /// A browse page asked as the Android Music app, anonymously: its lyrics
     /// page carries `timedLyricsData`, the web one only plain text.
     func browseMobile(_ browseId: String, params: String? = nil) async throws -> JSON {

@@ -641,5 +641,31 @@ let staleEntry = ArtistFacts.Stored(key: "a", genres: [], genresAt: 0, image: ni
 check(!ArtistFacts.wants(staleEntry, genres: false, now: Date()) && ArtistFacts.wants(staleEntry, genres: true, now: Date()),
       "facts: only what is missing is asked")
 
+// Best part
+var heatMarkers: [String] = []
+for i in 0..<100 {
+    // A falling curve with a bump from 40 % to 50 % of a 200 s track.
+    let heat = 0.6 - Double(i) * 0.004 + ((40..<50).contains(i) ? 0.35 : 0)
+    heatMarkers.append(#"{"startMillis":"\#(i * 2_000)","durationMillis":"2000","intensityScoreNormalized":"\#(heat)"}"#)
+}
+let heatAnswer = #"{"frameworkUpdates":{"entityBatchUpdate":{"mutations":[{"payload":{"macroMarkersListEntity":{"markersList":{"markerType":"MARKER_TYPE_HEATMAP","markers":["#
+    + heatMarkers.joined(separator: ",") + "]}}}}]}}}"
+let heatRoot = (try? JSONSerialization.jsonObject(with: Data(heatAnswer.utf8))) as? JSON ?? [:]
+let heat = BestPart.parseHeatmap(heatRoot)
+check(heat?.segmentMs == 2_000 && heat?.intensity.count == 100, "best part: the heat markers")
+let peak = heat.flatMap { BestPart.peakMs($0, durationMs: 200_000) }
+check(peak.map { $0 >= 76_000 && $0 <= 82_000 } == true, "best part: the bump above the trend: \(String(describing: peak))")
+let chorusLines = [
+    LyricLine(timeMs: 10_000, text: "Verse one line"), LyricLine(timeMs: 20_000, text: "Here comes the hook"),
+    LyricLine(timeMs: 25_000, text: "Sing it again"), LyricLine(timeMs: 40_000, text: "Verse two line"),
+    LyricLine(timeMs: 60_000, text: "Here comes the hook"), LyricLine(timeMs: 65_000, text: "Sing it again"),
+]
+check(BestPart.chorusMs(chorusLines, durationMs: 180_000) == 20_000
+      && BestPart.pick(nil, lines: chorusLines, durationMs: 180_000) == BestPartStart(startMs: 19_750, source: .lyrics),
+      "best part: the chorus's first time round, snapped to its line")
+check(BestPart.pick(nil, lines: [], durationMs: 200_000) == BestPartStart(startMs: 60_000, source: .fallback)
+      && BestPart.isYouTubeId("dQw4w9WgXcQ") && !BestPart.isYouTubeId("local:/a.mp3"),
+      "best part: the fallback, and which ids have a curve")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

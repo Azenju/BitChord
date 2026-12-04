@@ -41,8 +41,11 @@ struct RootView: View {
             }
             // A party this phone was in before the app went away is rejoined.
             .task { _ = ListenTogether.shared }
+            // "Masquer la barre d'état dans le lecteur": while the player is up.
+            .statusBarHidden(player.showNowPlaying && hideStatusBarInPlayer)
             .sheet(isPresented: $player.showNowPlaying) {
                 NowPlayingView()
+                    .statusBarHidden(hideStatusBarInPlayer)
                     .presentationDragIndicator(.hidden)
                     .presentationCornerRadius(32)
             }
@@ -69,6 +72,7 @@ struct RootView: View {
     /// then kept, so it comes back where it was left.
     @State private var opened: Set<TabID> = [.home]
     @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
+    @AppStorage(AppPrefs.hideStatusBarInPlayer) private var hideStatusBarInPlayer = false
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
 

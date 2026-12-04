@@ -47,7 +47,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .storage: return [.imageCache, .listeningHistory]
         case .yourData: return [.replay, .replayGenres, .exportData, .importData]
         case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .listenTogetherButton,
-                                     .queueHistory, .hideSongStatus, .nerdStats]
+                                     .hideStatusBar, .queueHistory, .hideSongStatus, .bestPart, .nerdStats]
         }
     }
 }
@@ -63,7 +63,8 @@ enum SettingsRowID: String, Identifiable {
     case localFolder, allAudioFolders, filterNonMusic
     case imageCache, listeningHistory
     case replay, replayGenres, exportData, importData
-    case playNextOnSwipe, dontRepeat, hideVolumeBar, listenTogetherButton, queueHistory, hideSongStatus, nerdStats
+    case playNextOnSwipe, dontRepeat, hideVolumeBar, listenTogetherButton, hideStatusBar, queueHistory, hideSongStatus
+    case bestPart, nerdStats
 
     var id: String { rawValue }
 
@@ -113,6 +114,8 @@ enum SettingsRowID: String, Identifiable {
         case .dontRepeat: return ["Ne pas répéter les chansons dans la session actuelle", "radio", "suggestions"]
         case .hideVolumeBar: return ["Masquer la barre de volume", "volume", "lecteur"]
         case .listenTogetherButton: return ["Afficher le bouton Écouter ensemble", "party", "jam", "sortie", "écouteurs", "lecteur"]
+        case .hideStatusBar: return ["Masquer la barre d'état dans le lecteur", "barre d'état", "plein écran", "immersif", "lecteur"]
+        case .bestPart: return ["Bouton Meilleur passage", "meilleur passage", "refrain", "sauter", "réécouté"]
         case .queueHistory: return ["Afficher l'historique de la file", "lecteur", "file", "historique"]
         case .hideSongStatus: return ["Masquer le statut du titre", "lecteur", "lecture depuis"]
         case .nerdStats: return ["Afficher les statistiques techniques", "debug", "débit", "codec"]
@@ -353,6 +356,8 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
     @AppStorage(AppPrefs.showListenTogetherButton) private var listenTogetherButton = false
     @AppStorage(AppPrefs.hideSongStatus) private var hideSongStatus = false
+    @AppStorage(AppPrefs.hideStatusBarInPlayer) private var hideStatusBar = false
+    @AppStorage(AppPrefs.showBestPart) private var showBestPart = true
     @AppStorage(AppPrefs.showNerdStats) private var showNerdStats = false
     @AppStorage(QueuePrefs.showHistoryKey) private var showQueueHistory = false
     @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
@@ -685,6 +690,14 @@ struct SettingsRowView: View {
             SettingsToggle(icon: "person.3", title: "Afficher le bouton Écouter ensemble",
                            subtitle: "Si désactivé, le lecteur n'affiche que le bouton de sortie audio entre les paroles et la file d'attente",
                            isOn: $listenTogetherButton)
+        case .hideStatusBar:
+            SettingsToggle(icon: "menubar.rectangle", title: "Masquer la barre d'état dans le lecteur",
+                           subtitle: "Masque l'heure, la batterie et les icônes de notification tant que le lecteur principal est ouvert",
+                           isOn: $hideStatusBar)
+        case .bestPart:
+            SettingsToggle(icon: "music.note", title: "Bouton Meilleur passage",
+                           subtitle: "Un bouton sur la pochette qui saute au passage le plus réécouté du titre",
+                           isOn: $showBestPart)
         case .queueHistory:
             SettingsToggle(icon: "clock.arrow.circlepath", title: "Afficher l'historique de la file",
                            subtitle: "Affiche jusqu'à 25 titres déjà écoutés au-dessus de « En cours de lecture » dans la file",

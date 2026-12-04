@@ -39,6 +39,9 @@ enum AppPrefs {
     static let fullBleedArtwork = "player.fullBleedArtwork"
     static let playerTheme = "player.theme"
     static let showListenTogetherButton = "player.showListenTogetherButton"
+    static let hideStatusBarInPlayer = "player.hideStatusBar"
+    /// "Bouton Meilleur passage": on by default, as on Android.
+    static let showBestPart = "player.showBestPart"
     static let hideSongStatus = "player.hideSongStatus"
     static let showNerdStats = "player.showNerdStats"
 
