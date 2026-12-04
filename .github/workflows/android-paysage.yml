@@ -18,6 +18,10 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      # A commit that only touches the build itself, tagged so, checks the key
+      # and stops there: no new version for the phone to offer.
+      NO_RELEASE: ${{ contains(github.event.head_commit.message, '[sans publication]') }}
     permissions:
       # Only to publish the APK to the android-paysage pre-release.
       contents: write
@@ -38,32 +42,28 @@ jobs:
           echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
           echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
 
-      # One signing key kept from run to run, so a newer APK installs over the
-      # previous one without uninstalling it first. Its lasting home is the
-      # ANDROID_PAYSAGE_KEYSTORE secret (the .jks, base64); the cache only
-      # bridges until that secret is set.
-      - name: Restore the signing key
-        id: key
-        uses: actions/cache@v4
-        with:
-          path: signing/paysage.jks
-          key: android-paysage-signing-v1
-
+      # One signing key for every build, so each APK installs over the last
+      # one (and the in-app update works). It lives in the
+      # ANDROID_PAYSAGE_KEYSTORE secret (the .jks, base64). No secret, or a
+      # different key, stops the run: an APK signed otherwise would not install.
       - name: Use the signing key from the secret
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_PAYSAGE_KEYSTORE }}
+          EXPECTED_SHA256: F8:18:D9:89:91:1D:F5:AB:C1:BF:8C:01:F8:C2:B2:17:09:94:A5:DC:B0:D9:46:EE:C2:49:A9:57:FE:7A:8A:41
         run: |
-          [ -n "$KEYSTORE_BASE64" ] || exit 0
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The ANDROID_PAYSAGE_KEYSTORE secret is missing."
+            exit 1
+          fi
           mkdir -p signing
-          echo "$KEYSTORE_BASE64" | base64 -d > signing/paysage.jks
-
-      - name: Make the signing key
-        if: steps.key.outputs.cache-hit != 'true' && hashFiles('signing/paysage.jks') == ''
-        run: |
-          mkdir -p signing
-          keytool -genkeypair -v -keystore signing/paysage.jks -storetype PKCS12 \
-            -alias paysage -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass paysage -keypass paysage -dname "CN=BitChord paysage"
+          echo "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > signing/paysage.jks
+          ACTUAL=$(keytool -list -v -keystore signing/paysage.jks -storepass paysage -alias paysage \
+            | sed -n 's/^[[:space:]]*SHA256: //p')
+          if [ "$ACTUAL" != "$EXPECTED_SHA256" ]; then
+            echo "::error::The signing key is not the one the installed app was signed with ($ACTUAL)."
+            exit 1
+          fi
+          echo "Signing key OK: $ACTUAL"
 
       - name: Write keystore.properties
         run: |
@@ -74,23 +74,27 @@ jobs:
             echo "keyPassword=paysage"
           } > keystore.properties
 
-      - run: chmod +x gradlew
+      - if: env.NO_RELEASE != 'true'
+        run: chmod +x gradlew
 
       # The run number is the build number the app's update check compares
       # (BuildConfig.PAYSAGE_BUILD against the release's title).
       - name: Build the APK
+        if: env.NO_RELEASE != 'true'
         run: ./gradlew :app:assembleProdRelease -PpaysageBuild=${{ github.run_number }}
 
       # Named as AppUpdateChecker.selectUpdateApk expects: "BitChord-", then
       # "_<abi>" for a split, nothing for the universal APK.
       - name: Name the APKs
+        if: env.NO_RELEASE != 'true'
         run: |
           mkdir dist
           cp app/build/outputs/apk/prod/release/*arm64-v8a*.apk dist/BitChord-paysage_arm64-v8a.apk
           cp app/build/outputs/apk/prod/release/*universal*.apk dist/BitChord-paysage.apk
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - if: env.NO_RELEASE != 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: bitchord-paysage
           path: dist/*.apk
@@ -98,6 +102,7 @@ jobs:
       # The APKs go up first and the title last: the title is what tells the
       # installed app there is something new, so by then its files are there.
       - name: Publish to the android-paysage pre-release
+        if: env.NO_RELEASE != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ github.run_number }}
