@@ -292,6 +292,9 @@ final class ListeningStats {
         try? data.write(to: directory.appendingPathComponent("\(bucket.month).json"), options: .atomic)
     }
 
+    /// One month's bucket as stored, for the year story.
+    func readMonth(_ month: String) -> ListenBucket? { read(month) }
+
     private func read(_ month: String) -> ListenBucket? {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("\(month).json")) else { return nil }
         return try? JSONDecoder().decode(ListenBucket.self, from: data)

@@ -123,6 +123,9 @@ struct HomeView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var topPicks = TopPicksModel.shared
     @State private var showMoods = false
+    /// The year Home offers the Replay year story for (December only), once read.
+    @State private var replayYear: ReplayYear?
+    @State private var showYear = false
     @AppStorage(AppPrefs.hideRecents) private var hideRecents = false
     @AppStorage(AppPrefs.hideHomeVideos) private var hideHomeVideos = false
     @AppStorage(AppPrefs.hideTopPicks) private var hideTopPicks = false
@@ -139,7 +142,7 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                HomeTitle()
+                HomeTitle(replayYear: replayYear) { showYear = true }
                 if !account.isSignedIn {
                     SignInBanner { showSettings = true }
                         .padding(.bottom, 8)
@@ -181,6 +184,10 @@ struct HomeView: View {
             }
         }
         .navigationDestination(isPresented: $showMoods) { MoodGridPage() }
+        .fullScreenCover(isPresented: $showYear) {
+            if let replayYear { ReplayYearStoriesView(year: replayYear) }
+        }
+        .task { await loadYear() }
         .sheet(isPresented: $showSettings, onDismiss: {
             NotificationCenter.default.post(name: Typo.settingsClosed, object: nil)
         }) { SettingsView() }
@@ -209,6 +216,21 @@ struct HomeView: View {
             loadTopPicks()
         }
         await feed.load(signedIn: account.isSignedIn)
+    }
+
+    /// After Home has settled, the year this December's story tells, if anything was played in it.
+    private func loadYear() async {
+        guard let shown = ReplayYear.yearShown(Date()) else {
+            replayYear = nil
+            return
+        }
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        if Task.isCancelled { return }
+        let year = await Task.detached(priority: .utility) { () -> ReplayYear? in
+            let data = ListeningStats.shared.year(shown)
+            return data.summary.isEmpty ? nil : ReplayYear(data)
+        }.value
+        replayYear = year
     }
 
     private func loadTopPicks() {
@@ -241,14 +263,27 @@ struct AccountBadge: View {
 /// The BitChord mark at the head of Home (HomeTitle): the logo alone, set
 /// at 90% of the 34pt display size.
 struct HomeTitle: View {
+    /// The year story's button beside the wordmark, or nil for none (ReplayYearButton).
+    var replayYear: ReplayYear? = nil
+    var onOpenYear: () -> Void = {}
+
     var body: some View {
         let height: CGFloat = 34 * 0.9
-        BitChordMark()
-            .fill(Theme.onBackground)
-            .frame(width: height * BitChordMark.aspect, height: height)
-            .padding(.bottom, 14)
-            .padding(.horizontal, Theme.gutter)
-            .padding(.vertical, 8)
-            .accessibilityLabel("BitChord")
+        HStack(spacing: 14) {
+            BitChordMark()
+                .fill(Theme.onBackground)
+                .frame(width: height * BitChordMark.aspect, height: height)
+                .accessibilityLabel("BitChord")
+            if let replayYear {
+                ReplayYearButton(year: replayYear.year,
+                                 artworkURL: replayYear.data.summary.songs.first?.song.thumbnailURL,
+                                 height: height * 0.68, action: onOpenYear)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.3), value: replayYear?.year)
+        .padding(.bottom, 14)
+        .padding(.horizontal, Theme.gutter)
+        .padding(.vertical, 8)
     }
 }

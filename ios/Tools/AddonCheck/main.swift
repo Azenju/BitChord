@@ -667,5 +667,37 @@ check(BestPart.pick(nil, lines: [], durationMs: 200_000) == BestPartStart(startM
       && BestPart.isYouTubeId("dQw4w9WgXcQ") && !BestPart.isYouTubeId("local:/a.mp3"),
       "best part: the fallback, and which ids have a curve")
 
+// Replay year
+var nightHours = Array(repeating: Int64(0), count: 24)
+nightHours[23] = 40; nightHours[1] = 20; nightHours[14] = 40
+check(ReplayYear.personality(nightHours) == .nightOwl && ReplayYear.personality(Array(repeating: 0, count: 24)) == nil,
+      "replay year: a night owl, and nothing heard is no label")
+func yearTrack(_ id: String, _ artist: String, _ date: String, _ ms: Int64) -> ListenTrack {
+    ListenTrack(id: id, title: "T" + id, artist: artist, ms: ms, plays: 1, days: [date: DayStats(ms: ms, plays: 1)])
+}
+var march = ListenBucket(month: "2026-03")
+march.tracks = ["a": yearTrack("a", "Alpha", "2026-03-04", 900_000), "b": yearTrack("b", "Beta", "2026-03-04", 300_000)]
+march.artists = ["alpha": ListenName(name: "Alpha", ms: 900_000, plays: 1, days: ["2026-03-04": DayStats(ms: 900_000, plays: 1)]),
+                 "beta": ListenName(name: "Beta", ms: 300_000, plays: 1, days: ["2026-03-04": DayStats(ms: 300_000, plays: 1)])]
+march.days = ["4": 1_200_000]
+march.hours[21] = 1_200_000
+var june = ListenBucket(month: "2026-06")
+june.tracks = ["c": yearTrack("c", "Gamma", "2026-06-10", 600_000)]
+june.artists = ["gamma": ListenName(name: "Gamma", ms: 600_000, plays: 1, days: ["2026-06-10": DayStats(ms: 600_000, plays: 1)])]
+june.days = ["10": 600_000]
+let yearData = ListeningStats.yearData(2026, buckets: [june, march])
+check(yearData.monthTops.map(\.month) == ["2026-03", "2026-06"] && yearData.dayMs["2026-03-04"] == 1_200_000
+      && yearData.busiestDaySong?.videoId == "a" && yearData.summary.minutes == 30,
+      "replay year: months in order, days, the busiest day's song")
+let replayYear = ReplayYear(yearData, genresFor: { _ in [] })
+check(replayYear.slides.first == .opener && replayYear.slides.contains(.months) && !replayYear.slides.contains(.genres)
+      && replayYear.clips[.songReveal]?.videoId == "a" && replayYear.clips[.artistReveal]?.videoId == "a",
+      "replay year: the cards told, and the number one kept for its reveal")
+check(ReplayYear.yearShown(DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 12, day: 4).date!,
+                           calendar: Calendar(identifier: .gregorian)) == 2026
+      && ReplayYear.yearShown(DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 11, day: 30).date!,
+                              calendar: Calendar(identifier: .gregorian)) == nil,
+      "replay year: only offered in December")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)
