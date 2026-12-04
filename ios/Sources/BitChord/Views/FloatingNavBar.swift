@@ -329,6 +329,9 @@ struct GlassNowPlaying: View {
     let contentColor: Color
     @EnvironmentObject private var player: PlayerModel
     @State private var lift: CGFloat = 0
+    @ObservedObject private var pull = PlayerPull.shared
+    /// A little bounce of the artwork as the player lands back in here.
+    @State private var landing = false
 
     /// A track swipe crosses this; a pull up opens the player.
     private static let trackThreshold: CGFloat = 72
@@ -342,6 +345,14 @@ struct GlassNowPlaying: View {
             HStack(spacing: 0) {
                 Artwork(url: song.thumbnailURL, cornerRadius: 5.7)
                     .frame(width: 30.4, height: 30.4)
+                    .scaleEffect(landing ? 1.18 : 1)
+                    .onChange(of: pull.landed) {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.5)) { landing = true }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(160))
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { landing = false }
+                        }
+                    }
                 Spacer().frame(width: isInline ? 8 : 9)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 4) {

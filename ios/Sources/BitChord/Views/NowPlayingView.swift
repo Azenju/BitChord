@@ -327,7 +327,7 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity)
             .frame(height: Self.handleStrip)
             .contentShape(Rectangle())
-            .onTapGesture { dismiss() }
+            .onTapGesture { pull.close { dismiss() } }
             .gesture(pullDown)
     }
 
@@ -528,7 +528,7 @@ struct NowPlayingView: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { dismiss() }
+        .onTapGesture { pull.close { dismiss() } }
         .gesture(pullDown)
     }
 
