@@ -8,6 +8,8 @@ import SwiftUI
 /// a thin scrubber, large transport glyphs, volume, and the lyrics · shuffle /
 /// repeat / ∞ · queue row.
 struct NowPlayingView: View {
+    @ObservedObject private var account = AccountStore.shared
+    @State private var titleCrawls = false
     enum Panel { case artwork, lyrics, queue }
 
     @EnvironmentObject private var player: PlayerModel
@@ -192,20 +194,28 @@ struct NowPlayingView: View {
 
     private var titleRow: some View {
         HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(player.current?.title ?? "")
-                    .font(.system(size: 22, weight: .bold))
-                    .lineLimit(1)
-                Text(player.current?.artist ?? "")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
             if let song = player.current {
-                let liked = library.isLiked(song)
-                GlassCircleButton(systemImage: liked ? "star.fill" : "star", size: 34, glyph: 16, active: liked) {
-                    library.toggleLike(song)
+                VStack(alignment: .leading, spacing: 1) {
+                    // Only the tracks YouTube hands a browse id for lead anywhere.
+                    HStack(spacing: 6) {
+                        if song.isExplicit { ExplicitBadge(color: .white.opacity(0.55)) }
+                        MarqueeText(text: song.title, font: .system(size: 20, weight: .semibold), tracking: -0.3,
+                                    color: .white, enabled: panel == .artwork) { titleCrawls = $0 }
+                    }
+                    .opensPage(song.albumId.map { BrowseRoute(browseId: $0, title: song.album ?? song.title) })
+                    MarqueeText(text: song.artist, font: .system(size: 20, weight: .medium), tracking: -0.3,
+                                color: .white.opacity(0.55), enabled: panel == .artwork,
+                                startDelay: titleCrawls ? MarqueeText.artistStagger : 0)
+                        .opensPage(song.artistId.map { BrowseRoute(browseId: $0, title: song.artist) })
+                }
+                .id(song.videoId)
+                Spacer(minLength: 0)
+                // Guests get no star: there is no account to record it against.
+                if account.isSignedIn {
+                    let liked = library.isLiked(song)
+                    GlassCircleButton(systemImage: liked ? "star.fill" : "star", size: 34, glyph: 16, active: liked) {
+                        library.toggleLike(song)
+                    }
                 }
                 Menu {
                     SongMenuItems(song: song)
