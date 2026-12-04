@@ -618,6 +618,11 @@ struct NowPlayingView: View {
     private var compactTitle: some View {
         HStack(spacing: 12) {
             Artwork(url: player.current?.thumbnailURL, cornerRadius: 8).frame(width: 52, height: 52)
+                // The sleeve takes the page back to itself, out of the lyrics or the queue.
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.spring(duration: 0.4)) { panel = .artwork } }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Revenir à la pochette")
             VStack(alignment: .leading, spacing: 1) {
                 Text(player.current?.title ?? "").font(.system(size: 17, weight: .semibold)).lineLimit(1)
                 Text(player.current?.artist ?? "").font(.system(size: 15)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
