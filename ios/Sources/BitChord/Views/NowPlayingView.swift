@@ -32,6 +32,9 @@ struct NowPlayingView: View {
     /// Presses of back and next, each one a pass of the skip glyph's conveyor.
     @State private var backTaps = 0
     @State private var nextTaps = 0
+    /// How far a sideways swipe over the sleeve has gone; it springs back on release.
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.35)))
+    private var swipe: CGFloat = 0
     @State private var scrubbing = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
@@ -136,6 +139,9 @@ struct NowPlayingView: View {
                             .frame(width: width - 48, height: width - 48)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                            .scaleEffect(sleeveScale)
+                            .animation(Self.sleeveSpring, value: player.isPlaying)
+                            .offset(x: swipe * Self.swipeFollow)
                             .padding(.top, 40)
                             .frame(width: width, height: width, alignment: .top)
                     }
@@ -211,6 +217,8 @@ struct NowPlayingView: View {
                                 BestPartPill(song: song).padding(.bottom, 8)
                             }
                         }
+                        // The sleeve's whole height takes the swipe; a video keeps its own buttons.
+                        .swipeArea(!videoMode, skipSwipe)
                     case .lyrics:
                         compactTitle.padding(.horizontal, 24).padding(.top, 6)
                         LyricsPanel(controls: LyricsControls(
@@ -314,7 +322,47 @@ struct NowPlayingView: View {
                 .frame(width: side, height: side)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                .scaleEffect(sleeveScale)
+                .animation(Self.sleeveSpring, value: player.isPlaying)
+                .offset(x: swipe * Self.swipeFollow)
+                // Here only the sleeve skips: the right column is all sliders.
+                .contentShape(Rectangle())
+                .gesture(skipSwipe)
         }
+    }
+
+    // MARK: Swipe to skip
+
+    /// The swipe that changes the song (SWIPE_THRESHOLD).
+    private static let swipeThreshold: CGFloat = 72
+    /// The sleeve follows the finger this much: a hint, not a drag to position.
+    private static let swipeFollow: CGFloat = 0.35
+
+    /// Apple Music's touch: the sleeve shrinks back while paused (artScale).
+    private var sleeveScale: CGFloat { player.isPlaying ? 1 : 0.86 }
+    private static let sleeveSpring = Animation.spring(response: 0.44, dampingFraction: 0.75)
+
+    /// Sideways over the sleeve: left for the next song, right for the one before.
+    private var skipSwipe: some Gesture {
+        DragGesture(minimumDistance: 20)
+            .updating($swipe) { drag, state, _ in
+                if abs(drag.translation.width) > abs(drag.translation.height) { state = drag.translation.width }
+            }
+            .onEnded { drag in
+                let total = drag.translation.width
+                guard abs(total) > abs(drag.translation.height) else { return }
+                if party.controlsLocked {
+                    if abs(total) >= Self.swipeThreshold { Navigator.shared.show("Seul l'hôte peut contrôler la musique") }
+                    return
+                }
+                if total <= -Self.swipeThreshold {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    player.next()
+                } else if total >= Self.swipeThreshold {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    player.previous()
+                }
+            }
     }
 
     /// The credits, the line being sung, the scrubber, the transport and the
@@ -697,6 +745,18 @@ struct NowPlayingView: View {
         var panel: Panel
         var open: Bool
         var scrubbing: Bool
+    }
+}
+
+private extension View {
+    /// Takes `gesture` across the whole frame, or leaves the view alone so
+    /// whatever is under it keeps its taps.
+    @ViewBuilder func swipeArea(_ enabled: Bool, _ gesture: some Gesture) -> some View {
+        if enabled {
+            contentShape(Rectangle()).gesture(gesture)
+        } else {
+            self
+        }
     }
 }
 
