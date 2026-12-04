@@ -348,7 +348,7 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
-    @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
+    @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = false
     @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
     @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
     @AppStorage(AppPrefs.fullBleedArtwork) private var fullBleedArtwork = true
@@ -451,7 +451,7 @@ struct SettingsRowView: View {
         case .nativeTabBar:
             if #available(iOS 26.0, *) {
                 SettingsToggle(icon: "dock.rectangle", title: "Barre d'onglets d'iOS",
-                               subtitle: "La barre d'iOS 26 et sa loupe en verre liquide. Désactivée : la barre flottante de BitChord, comme sur Android",
+                               subtitle: "Expérimental. La barre système d'iOS à la place de la barre flottante de BitChord. Construite avec xtool, l'app la reçoit dans son ancien style et sans le titre en cours",
                                isOn: $nativeTabBar)
             }
         case .glassPerformance:
