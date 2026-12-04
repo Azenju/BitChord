@@ -80,7 +80,7 @@ struct RootView: View {
     @AppStorage(AppPrefs.hideStatusBarInPlayer) private var hideStatusBarInPlayer = false
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
-    @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = false
+    @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
     @AppStorage(OnboardingView.doneKey) private var onboarded = false
 
     /// iOS 26's own tab bar, with its glass lens, unless "Barre d'onglets

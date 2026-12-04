@@ -34,10 +34,10 @@ enum AppPrefs {
     static let reduceDynamicBlur = "appearance.reduceDynamicBlur"
     /// iOS 26's own glass; off, the frosted material of earlier versions.
     static let liquidGlass = "appearance.liquidGlass"
-    /// iOS 26's own tab bar rather than BitChord's floating one: off unless
-    /// turned on. Built with xtool, the app runs in iOS's pre-26 look (the
-    /// binary does not declare the iOS 26 SDK), so the system bar comes
-    /// without its glass and without the bottom accessory.
+    /// iOS 26's own tab bar (lens, bottom accessory) rather than BitChord's
+    /// floating one: on unless turned off. It needs the binary to declare the
+    /// iOS 26 SDK (Package.swift's linker setting); without it iOS draws the
+    /// old-style bar with no accessory.
     static let nativeTabBar = "appearance.nativeTabBar"
     static let glassPerformance = "appearance.glassPerformance"
     static let progressiveBlur = "appearance.progressiveBlur"
