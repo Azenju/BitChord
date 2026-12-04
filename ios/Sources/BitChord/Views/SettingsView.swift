@@ -36,7 +36,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     var rows: [SettingsRowID] {
         switch self {
         case .playback: return [.loudness, .loudnessSpeaker, .skipSilence, .spatialAudio, .equalizer]
-        case .content: return [.hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
+        case .content: return [.preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
         case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .glassPerformance,
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
                                   .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
@@ -53,7 +53,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 /// One row, with the words the search field finds it by (row(title, keywords…)).
 enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker, skipSilence, spatialAudio, equalizer
-    case hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
+    case preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
     case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
     case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
@@ -71,6 +71,7 @@ enum SettingsRowID: String, Identifiable {
         case .skipSilence: return ["Ignorer les silences", "silence", "blanc", "pause"]
         case .spatialAudio: return ["Audio spatial", "spatial", "airpods", "dolby", "stéréo", "immersif"]
         case .equalizer: return ["Égaliseur", "eq", "basses", "aigus", "balance", "préréglage"]
+        case .preferMusicOnly: return ["Version musicale seule", "vidéo", "audio", "clip", "convertir", "titre"]
         case .hideRecents: return ["Masquer Récents", "récents", "historique", "accueil", "home"]
         case .hideHomeVideos: return ["Masquer les vidéos de l'accueil", "vidéo", "clip", "accueil", "home"]
         case .hideTopPicks: return ["Masquer Top Picks pour vous", "top picks", "recommandations", "accueil"]
@@ -324,6 +325,7 @@ struct SettingsRowView: View {
     @ObservedObject private var lyrics = LyricsSettings.shared
     @AppStorage(AppPrefs.loudnessNormalization) private var loudness = true
     @AppStorage(AppPrefs.loudnessOffOnSpeaker) private var loudnessOffOnSpeaker = true
+    @AppStorage(AppPrefs.preferMusicOnlyKey) private var preferMusicOnly = false
     @AppStorage(AppPrefs.hideRecents) private var hideRecents = false
     @AppStorage(AppPrefs.hideHomeVideos) private var hideHomeVideos = false
     @AppStorage(AppPrefs.hideTopPicks) private var hideTopPicks = false
@@ -371,6 +373,11 @@ struct SettingsRowView: View {
                     .padding(.leading, 40)
                     .onChange(of: loudnessOffOnSpeaker) { player.applyLoudness() }
             }
+        case .preferMusicOnly:
+            SettingsToggle(icon: "music.note", title: "Version musicale seule",
+                           subtitle: "Les clips sont lus dans leur version audio, et le titre suivant de la file est converti à l'avance",
+                           isOn: $preferMusicOnly)
+                .onChange(of: preferMusicOnly) { player.musicOnlyChanged() }
         case .hideRecents:
             SettingsToggle(icon: "eye.slash", title: "Masquer Récents", isOn: $hideRecents)
         case .hideHomeVideos:

@@ -598,5 +598,38 @@ check(signaturePick?.imageURL.absoluteString == "https://cdn.example.com/b.svg?v
 check(ArtistSignatures.parse(Data(#"{"matches":[{"name":"A"},{"name":"B"}]}"#.utf8)) == nil,
       "signatures: an ambiguous name gives nothing")
 
+// Versions
+let pairAnswer = #"""
+{"contents":{"playlistPanelVideoWrapperRenderer":{
+ "primaryRenderer":{"playlistPanelVideoRenderer":{"videoId":"VID","title":{"runs":[{"text":"Song (Official Video)"}]},
+   "longBylineText":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"1M views"}]},
+   "navigationEndpoint":{"watchEndpoint":{"watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}}}}}},
+ "counterpart":[{"counterpartRenderer":{"playlistPanelVideoRenderer":{"videoId":"AUD","title":{"runs":[{"text":"Song"}]},
+   "longBylineText":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"Album"}]},
+   "navigationEndpoint":{"watchEndpoint":{"watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_ATV"}}}}}},
+  "segmentMap":{"segment":[{"primaryVideoStartTimeMilliseconds":"20000","counterpartVideoStartTimeMilliseconds":"0","durationMilliseconds":"180000"}]}}]
+}}}
+"""#
+let pairRoot = (try? JSONSerialization.jsonObject(with: Data(pairAnswer.utf8))) as? JSON ?? [:]
+let audioPair = Parser.versionPair(pairRoot, videoId: "VID", wantAudio: true)
+check(audioPair?.song.videoId == "AUD" && audioPair?.song.isVideo == false && audioPair?.timeMap?.map(30_000) == 10_000
+      && audioPair?.timeMap?.map(5_000) == 0,
+      "versions: a video's paired song and where its moments fall")
+let videoPair = Parser.versionPair(pairRoot, videoId: "AUD", wantAudio: false)
+check(videoPair?.song.videoId == "VID" && videoPair?.song.isVideo == true && videoPair?.timeMap?.map(10_000) == 30_000
+      && videoPair?.timeMap?.map(500_000) == 200_000,
+      "versions: a song's paired video, its map read the other way")
+check(Parser.versionPair(pairRoot, videoId: "VID", wantAudio: false) == nil, "versions: a video has no video to pair with")
+let videoSong = Song(videoId: "v1", title: "Song (Official Video)", artist: "Artist", durationText: "3:40", isVideo: true)
+let versionCandidates = [
+    Song(videoId: "c1", title: "Song (Cover)", artist: "Someone", durationText: "3:20"),
+    Song(videoId: "c2", title: "Song", artist: "Other Band", durationText: "3:20"),
+    Song(videoId: "c3", title: "Song", artist: "Artist", durationText: "3:20"),
+]
+check(Versions.official(versionCandidates, for: videoSong, wantAudio: true)?.videoId == "c3"
+      && Versions.official(Array(versionCandidates.prefix(2)), for: videoSong, wantAudio: true) == nil,
+      "versions: the official song, never a cover or another artist's")
+check(Versions.queries(for: videoSong) == ["Song Artist", "Song"], "versions: queries")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

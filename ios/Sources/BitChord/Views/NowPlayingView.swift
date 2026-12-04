@@ -25,7 +25,8 @@ struct NowPlayingView: View {
     @State private var partyMembers = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
-    private var videoMode: Bool { player.current?.isVideo == true }
+    /// A music video shows its picture, unless "Version musicale seule" plays it as audio.
+    private var videoMode: Bool { player.current.map(player.showsPicture) ?? false }
     enum Panel { case artwork, lyrics, queue }
 
     @EnvironmentObject private var player: PlayerModel

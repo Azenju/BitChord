@@ -19,6 +19,10 @@ enum AppPrefs {
     // Appearance
     static let showTotalDuration = "player.showTotalDuration"
 
+    /// "Version musicale seule" (preferMusicOnly).
+    static let preferMusicOnlyKey = "content.preferMusicOnly"
+    static var preferMusicOnly: Bool { UserDefaults.standard.bool(forKey: preferMusicOnlyKey) }
+
     // Miscellaneous
     static let hideVolumeBar = "player.hideVolumeBar"
     static let theme = "appearance.theme"

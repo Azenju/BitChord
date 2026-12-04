@@ -652,6 +652,34 @@ enum Parser {
         return rows.compactMap(panelSong).filter { seen.insert($0.videoId).inserted }
     }
 
+    /// The other version YouTube Music pairs with `videoId` in its watch
+    /// queue (parseVersionPair): the song of a music video, or the video of
+    /// a song, and how their timelines line up. A row whose type is left
+    /// out still counts; only one that says it is the wrong kind is refused.
+    static func versionPair(_ root: JSON, videoId: String, wantAudio: Bool) -> VersionPair? {
+        func fits(_ renderer: JSON) -> Bool {
+            musicVideoType(renderer).map { ($0 == "MUSIC_VIDEO_TYPE_ATV") == wantAudio } ?? true
+        }
+        func renderer(_ counterpart: JSON) -> JSON? {
+            counterpart.o("counterpartRenderer")?.o("playlistPanelVideoRenderer")
+        }
+        for wrapper in JSONWalk.collect(root, "playlistPanelVideoWrapperRenderer") {
+            guard let primary = wrapper.o("primaryRenderer")?.o("playlistPanelVideoRenderer") else { continue }
+            let counterparts = wrapper.a("counterpart")
+            if primary.s("videoId") == videoId {
+                guard let match = counterparts.first(where: { renderer($0).map(fits) == true }),
+                      let row = renderer(match), var song = panelSong(row) else { continue }
+                song.isVideo = !wantAudio
+                return VersionPair(song: song, timeMap: VersionTimeMap.of(match))
+            }
+            guard let mine = counterparts.first(where: { renderer($0)?.s("videoId") == videoId }),
+                  fits(primary), var song = panelSong(primary) else { continue }
+            song.isVideo = !wantAudio
+            return VersionPair(song: song, timeMap: VersionTimeMap.of(mine)?.inverted())
+        }
+        return nil
+    }
+
     private static func musicVideoType(_ renderer: JSON) -> String? {
         renderer.o("navigationEndpoint")?.o("watchEndpoint")?.o("watchEndpointMusicSupportedConfigs")?
             .o("watchEndpointMusicConfig")?.s("musicVideoType")

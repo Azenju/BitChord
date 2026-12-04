@@ -83,8 +83,20 @@ final class PlayerModel: ObservableObject {
     /// Set while Listen Together moves the player, so its own corrections
     /// are not taken for the listener's.
     var applyingParty = false
-    /// Where and how a track the party loaded should start.
+    /// Where and how a track should start: the party's, or the other
+    /// version of the one playing, at the same moment of the music.
     private var partyStart: (videoId: String, at: Double, playing: Bool)?
+
+    // MARK: Versions (MusicOnlyPlayback, the player menu's switch)
+
+    /// Videos switched to by hand, which stay videos whatever the setting says.
+    private var keptVideos: Set<String> = []
+    /// Videos playing as themselves for now: no song was found for them.
+    private var settledVideos: Set<String> = []
+    /// Tracks whose other version was looked for and not found.
+    @Published private(set) var missingVersions: Set<String> = []
+    @Published private(set) var switchingVersion = false
+    private var conversionTask: Task<Void, Never>?
 
     private init() {
         configureAudioSession()
@@ -494,6 +506,20 @@ final class PlayerModel: ObservableObject {
 
     private func loadCurrent() {
         guard let song = current else { return }
+        // "Version musicale seule": a music video is heard as its song, and never starts as the video first.
+        if wantsSong(song) {
+            if let audio = Versions.cachedAudio(song.videoId) {
+                if audio.videoId == song.videoId || audio.isVideo {
+                    settledVideos.insert(song.videoId)
+                } else {
+                    replaceRow(index, with: audio)
+                    return loadCurrent()
+                }
+            } else {
+                holdForSong(song)
+                return
+            }
+        }
         finishReport()
         startReport(for: song)
         loadTask?.cancel()
@@ -514,6 +540,126 @@ final class PlayerModel: ObservableObject {
         loadLyrics(for: song)
         resolveAndPlay(song)
         loadAutoplayForCurrentTrack()
+        convertUpNext()
+    }
+
+    /// Whether the music-only setting is in force: never in a party, where
+    /// everyone hears the one cut.
+    var musicOnlyActive: Bool {
+        AppPrefs.preferMusicOnly && !ListenTogether.shared.inParty
+    }
+
+    /// Whether a music video shows its picture rather than its artwork.
+    func showsPicture(_ song: Song) -> Bool {
+        song.isVideo && (!musicOnlyActive || keptVideos.contains(song.videoId))
+    }
+
+    private func wantsSong(_ song: Song) -> Bool {
+        musicOnlyActive && song.isVideo && !LocalLibrary.isLocal(song.videoId)
+            && !keptVideos.contains(song.videoId) && !settledVideos.contains(song.videoId)
+    }
+
+    /// The video waits, loading, until its song is known (15 s at most);
+    /// with none it plays as itself, its own audio without the picture.
+    private func holdForSong(_ video: Song) {
+        loadTask?.cancel()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        position = 0
+        isLoading = true
+        errorMessage = nil
+        updateNowPlayingInfo()
+        conversionTask?.cancel()
+        conversionTask = Task { [weak self] in
+            let audio = await Self.withDeadline(15) { await Versions.audio(of: video) }
+            guard let self, !Task.isCancelled, self.current?.videoId == video.videoId else { return }
+            if audio == nil || audio?.videoId == video.videoId || audio?.isVideo == true {
+                self.settledVideos.insert(video.videoId)
+            } else if let audio {
+                self.replaceRow(self.index, with: audio)
+            }
+            self.loadCurrent()
+        }
+    }
+
+    /// The next row turned into its song ahead of time, so it starts as one.
+    private func convertUpNext() {
+        let next = index + 1
+        guard musicOnlyActive, queue.indices.contains(next), wantsSong(queue[next]) else { return }
+        let video = queue[next]
+        Task { [weak self] in
+            let audio = await Versions.audio(of: video)
+            guard let self, audio.videoId != video.videoId, !audio.isVideo,
+                  let at = self.queue.firstIndex(where: { $0.videoId == video.videoId }), at > self.index else { return }
+            self.replaceRow(at, with: audio)
+        }
+    }
+
+    /// `song` in the place of the row at `at`, keeping that row's place in the queue's tiers.
+    private func replaceRow(_ at: Int, with song: Song) {
+        guard queue.indices.contains(at) else { return }
+        let old = queue[at].videoId
+        queue[at] = song
+        if userQueuedIds.remove(old) != nil { userQueuedIds.insert(song.videoId) }
+        if autoplayIds.remove(old) != nil { autoplayIds.insert(song.videoId) }
+    }
+
+    /// The music-only setting changed: nothing decided under the old value stands.
+    func musicOnlyChanged() {
+        keptVideos = []
+        settledVideos = []
+        guard let song = current, wantsSong(song) else { return }
+        switchVersion(automatic: true)
+    }
+
+    /// "Convertir en audio" / "Convertir en vidéo": the other cut of the
+    /// track playing, at the same moment of the music. The track keeps
+    /// playing while it is looked for.
+    func switchVersion(automatic: Bool = false) {
+        guard let song = current, !switchingVersion, !LocalLibrary.isLocal(song.videoId) else { return }
+        if !automatic { guard !refusedByHost else { return } }
+        let at = index
+        switchingVersion = true
+        Task { [weak self] in
+            let target: Song?
+            if song.isVideo {
+                target = await Versions.audio(of: song)
+            } else {
+                target = await Versions.video(of: song)
+            }
+            guard let self else { return }
+            self.switchingVersion = false
+            guard self.index == at, self.current?.videoId == song.videoId else { return }
+            guard let target, target.videoId != song.videoId, target.isVideo != song.isVideo else {
+                self.missingVersions.insert(song.videoId)
+                if song.isVideo { self.settledVideos.insert(song.videoId) }
+                Navigator.shared.show(song.isVideo ? "Aucune version audio trouvée pour cette vidéo"
+                                                   : "Aucune version vidéo trouvée pour ce titre")
+                return
+            }
+            // The listener's own choice outranks the music-only setting.
+            if target.isVideo { self.keptVideos.insert(target.videoId) } else { self.keptVideos.remove(song.videoId) }
+            let ms = Int64(self.position * 1000)
+            let mapped = Versions.timeMap(from: song.videoId, to: target.videoId).map { Double($0.map(ms)) / 1000 } ?? self.position
+            self.partyStart = (target.videoId, mapped, self.isPlaying || self.isLoading)
+            self.replaceRow(at, with: target)
+            self.loadCurrent()
+            self.localIntent()
+        }
+    }
+
+    /// `work`, or nil once `seconds` have passed.
+    nonisolated private static func withDeadline<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> T) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await work() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     private func resolveAndPlay(_ song: Song) {

@@ -51,6 +51,20 @@ struct SongMenuItems: View {
     /// Share as tiles, then playlists, then where the track goes next, then
     /// where it leads.
     var body: some View {
+        // Which recording is playing leads the player's menu: no point rating
+        // or queueing the wrong version of a song.
+        if inPlayer, player.current?.videoId == song.videoId, !LocalLibrary.isLocal(song.videoId) {
+            let missing = player.missingVersions.contains(song.videoId)
+            Section {
+                Button { player.switchVersion() } label: {
+                    Label(missing ? (song.isVideo ? "Aucune version audio trouvée pour cette vidéo"
+                                                  : "Aucune version vidéo trouvée pour ce titre")
+                                  : (song.isVideo ? "Convertir en audio" : "Convertir en vidéo"),
+                          systemImage: song.isVideo ? "music.note" : "play.rectangle")
+                }
+                .disabled(missing || player.switchingVersion)
+            }
+        }
         ControlGroup {
             let liked = library.isLiked(song)
             Button { library.toggleLike(song) } label: {
