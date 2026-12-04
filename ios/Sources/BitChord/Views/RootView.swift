@@ -49,6 +49,11 @@ struct RootView: View {
                     .presentationDragIndicator(.hidden)
                     .presentationCornerRadius(32)
             }
+            // The welcome pages, once (OnboardingScreen).
+            .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
+                OnboardingView { onboarded = true }
+                    .environmentObject(AccountStore.shared)
+            }
             .alert(
                 "Lecture",
                 isPresented: Binding(get: { player.errorMessage != nil }, set: { if !$0 { player.errorMessage = nil } }),
@@ -75,6 +80,7 @@ struct RootView: View {
     @AppStorage(AppPrefs.hideStatusBarInPlayer) private var hideStatusBarInPlayer = false
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
+    @AppStorage(OnboardingView.doneKey) private var onboarded = false
 
     /// The pages under the floating bar (GlassNavBar.kt). The system tab bar
     /// is not used: the bar folds with the now playing controls into one row,
