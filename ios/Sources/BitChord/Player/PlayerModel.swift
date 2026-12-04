@@ -7,6 +7,8 @@ import UIKit
 /// (lock screen, Control Center, AirPlay, headphone buttons).
 @MainActor
 final class PlayerModel: ObservableObject {
+    static let shared = PlayerModel()
+
     enum RepeatMode { case off, all, one }
     enum LyricsState { case idle, loading, loaded, empty }
 
@@ -78,8 +80,13 @@ final class PlayerModel: ObservableObject {
     /// Why each stream that resolved still would not play, for the error message.
     private var playbackFailures: [String] = []
     private var failObserver: NSObjectProtocol?
+    /// Set while Listen Together moves the player, so its own corrections
+    /// are not taken for the listener's.
+    var applyingParty = false
+    /// Where and how a track the party loaded should start.
+    private var partyStart: (videoId: String, at: Double, playing: Bool)?
 
-    init() {
+    private init() {
         configureAudioSession()
         lyricsSettingsObserver = NotificationCenter.default.addObserver(
             forName: LyricsSettings.sourcesChanged, object: nil, queue: .main
@@ -120,6 +127,8 @@ final class PlayerModel: ObservableObject {
     // MARK: Queue
 
     func play(_ songs: [Song], startAt: Int = 0, source: String? = nil) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard songs.indices.contains(startAt) else { return }
         playingFrom = source
         resetAutoplay()
@@ -141,6 +150,8 @@ final class PlayerModel: ObservableObject {
     /// plays at once with what the listener queued after it, and AutoPlay
     /// builds the station on from there, so a slow radio never holds it up.
     func playRadio(_ song: Song, source: String? = nil) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         radioRequest += 1
         let upcoming = index + 1 <= queue.count
             ? queue[(index + 1)...].filter { userQueuedIds.contains($0.videoId) }
@@ -153,6 +164,7 @@ final class PlayerModel: ObservableObject {
     /// Music's radio for the song, loaded before the player is touched so a
     /// failed request leaves the current queue playing.
     func startRadio(from song: Song, source: String? = nil) {
+        guard !refusedByHost else { return }
         radioRequest += 1
         let request = radioRequest
         Task { [weak self] in
@@ -176,16 +188,57 @@ final class PlayerModel: ObservableObject {
                 self.autoplayIds = Set(related.map(\.videoId))
                 self.loadCurrent()
             }
+            self.localIntent()
         }
     }
 
+    // MARK: Listen Together
+
+    /// In a party the host has locked, nothing here moves the party; it says why.
+    private var refusedByHost: Bool {
+        guard !applyingParty, ListenTogether.shared.controlsLocked else { return false }
+        Navigator.shared.show("Seul l'hôte peut contrôler la musique")
+        return true
+    }
+
+    /// A change the listener made, for the party to follow.
+    private func localIntent() {
+        guard !applyingParty else { return }
+        PartySync.shared.onLocalIntent()
+    }
+
+    /// The party's track, from its queue, at the party's position.
+    func partyLoad(_ songs: [Song], index newIndex: Int, at seconds: Double, playing: Bool) {
+        guard songs.indices.contains(newIndex) else { return }
+        resetAutoplay()
+        userQueuedIds = []
+        shuffleEnabled = false
+        unshuffledUpNext = nil
+        queue = songs
+        index = newIndex
+        partyStart = (songs[newIndex].videoId, max(seconds, 0), playing)
+        loadCurrent()
+    }
+
+    /// What follows the current track, as the party has it.
+    func partyReplaceUpcoming(_ songs: [Song], autoplay ids: Set<String>) {
+        guard queue.indices.contains(index) else { return }
+        queue = Array(queue[...index]) + songs
+        autoplayIds = ids
+        userQueuedIds = userQueuedIds.intersection(songs.map(\.videoId))
+    }
+
     func playNext(_ song: Song) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard current != nil else { return startRadio(from: song) }
         queue.insert(song, at: index + 1)
         userQueuedIds.insert(song.videoId)
     }
 
     func playNext(contentsOf songs: [Song]) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard !queue.isEmpty else { play(songs); return }
         queue.insert(contentsOf: songs, at: min(index + 1, queue.count))
         userQueuedIds.formUnion(songs.map(\.videoId))
@@ -193,6 +246,8 @@ final class PlayerModel: ObservableObject {
 
     /// To the end of what the listener queued, ahead of the playlist and AutoPlay (USER_QUEUE).
     func addToQueue(_ song: Song) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard current != nil else { return startRadio(from: song) }
         var at = index + 1
         while at < queue.count, userQueuedIds.contains(queue[at].videoId) { at += 1 }
@@ -215,6 +270,8 @@ final class PlayerModel: ObservableObject {
     /// A queued row swiped toward the queue (QueueSwipeAction.QUEUE): it moves
     /// to the end of what the listener queued, or to its head when swipes play next.
     func requeue(at offset: Int) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard queue.indices.contains(offset), offset > index else { return }
         let song = queue.remove(at: offset)
         autoplayIds.remove(song.videoId)
@@ -244,6 +301,8 @@ final class PlayerModel: ObservableObject {
 
     /// Reorders the entries at `offsets` (queue positions, one group's) among themselves.
     func move(_ offsets: [Int], from source: IndexSet, to destination: Int) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard offsets.allSatisfy(queue.indices.contains) else { return }
         var items = offsets.map { queue[$0] }
         let moving = source.sorted().compactMap { items.indices.contains($0) ? items[$0] : nil }
@@ -255,6 +314,8 @@ final class PlayerModel: ObservableObject {
 
     /// Empties what the listener queued ("Effacer").
     func clearUserQueue() {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard index + 1 < queue.count else { return }
         let head = Array(queue[...index])
         let rest = queue[(index + 1)...].filter { !userQueuedIds.contains($0.videoId) }
@@ -263,6 +324,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func jump(to newIndex: Int) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard queue.indices.contains(newIndex) else { return }
         index = newIndex
         loadCurrent()
@@ -270,6 +333,8 @@ final class PlayerModel: ObservableObject {
 
     /// Reorders "Up next": offsets are positions in `upNext`, as a List hands them.
     func moveUpNext(from source: IndexSet, to destination: Int) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         let start = index + 1
         guard start <= queue.count else { return }
         var upcoming = Array(queue[start...])
@@ -305,6 +370,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func removeFromQueue(at offset: Int) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard queue.indices.contains(offset), offset != index else { return }
         queue.remove(at: offset)
         if offset < index { index -= 1 }
@@ -317,6 +384,9 @@ final class PlayerModel: ObservableObject {
     }
 
     func resume() {
+        // A listener in a locked party starts and stops only this phone.
+        if !applyingParty, ListenTogether.shared.controlsLocked { return PartySync.shared.lockedResume() }
+        defer { localIntent() }
         guard current != nil else { return }
         if player.currentItem == nil {
             loadCurrent()
@@ -327,10 +397,14 @@ final class PlayerModel: ObservableObject {
     }
 
     func pause() {
+        if !applyingParty, ListenTogether.shared.controlsLocked { PartySync.shared.locallyPaused = true }
+        defer { localIntent() }
         player.pause()
     }
 
     func next() {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         if index + 1 < queue.count {
             index += 1
             loadCurrent()
@@ -353,6 +427,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func previous() {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         if position > 3 || index == 0 {
             seek(to: 0)
         } else {
@@ -362,6 +438,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         position = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlayingInfo()
@@ -382,6 +460,8 @@ final class PlayerModel: ObservableObject {
     private var unshuffledUpNext: [Song]?
 
     func toggleShuffle() {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         if shuffleEnabled {
             if let original = unshuffledUpNext, index + 1 <= queue.count {
                 var upcoming = Array(queue[(index + 1)...])
@@ -403,6 +483,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func shuffleUpNext() {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
         guard index + 1 < queue.count else { return }
         let head = Array(queue[...index])
         queue = head + queue[(index + 1)...].shuffled()
@@ -529,10 +611,22 @@ final class PlayerModel: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         player.replaceCurrentItem(with: item)
         applyLoudness()
-        if resumeAt > 1 {
-            player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
+        var startAt = resumeAt
+        var autostart = true
+        if let start = partyStart, start.videoId == current?.videoId {
+            startAt = max(startAt, start.at)
+            autostart = start.playing
         }
-        player.play()
+        partyStart = nil
+        if startAt > 0.5 {
+            position = startAt
+            player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        if autostart {
+            player.play()
+        } else {
+            isLoading = false
+        }
     }
 
     /// The error AVPlayer gives, with the underlying one (often the HTTP status).
@@ -573,6 +667,8 @@ final class PlayerModel: ObservableObject {
     }
 
     private func itemDidFinish() {
+        // In a party only the host moves on; everyone else follows it.
+        if ListenTogether.shared.inParty && !ListenTogether.shared.isHost { return }
         if repeatMode == .one {
             seek(to: 0)
             player.play()
@@ -615,6 +711,8 @@ final class PlayerModel: ObservableObject {
     /// at the end rather than everything arriving in one burst.
     private func loadAutoplayForCurrentTrack() {
         guard autoplay, repeatMode != .all, let current else { return }
+        // A party's AutoPlay is its host's.
+        if ListenTogether.shared.inParty && !ListenTogether.shared.isHost { return }
         if dontRepeatSuggestions { sessionSongHistory.append(current) }
         let needed = Self.maxQueuedAutoplay - queuedAutoplay
         if needed <= 0 { return }
@@ -643,6 +741,7 @@ final class PlayerModel: ObservableObject {
                         .prefix(max(room, 0))
                     latest.queue.append(contentsOf: fresh)
                     latest.autoplayIds.formUnion(fresh.map(\.videoId))
+                    if !fresh.isEmpty { PartySync.shared.onQueueGrew() }
                     if latest.dontRepeatSuggestions { latest.sessionSongHistory += resolved }
                     return
                 }

@@ -21,6 +21,7 @@ enum AppPrefs {
 
     // Miscellaneous
     static let hideVolumeBar = "player.hideVolumeBar"
+    static let showListenTogetherButton = "player.showListenTogetherButton"
     static let hideSongStatus = "player.hideSongStatus"
     static let showNerdStats = "player.showNerdStats"
 

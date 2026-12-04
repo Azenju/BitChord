@@ -23,6 +23,8 @@ final class Navigator: ObservableObject {
     @Published var request: BrowseRoute?
     @Published var playlistTarget: PlaylistTarget?
     @Published var songInfo: SongInfoTarget?
+    /// A party invite opened from a link, for Listen Together to confirm.
+    @Published var partyInvite: PartyInvite?
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
 

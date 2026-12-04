@@ -38,8 +38,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: return [.showTotalDuration, .animatedCover, .hideLyricsPreview, .lyricsSources]
         case .storage: return [.imageCache, .listeningHistory]
         case .yourData: return [.replay, .exportData, .importData]
-        case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .queueHistory,
-                                     .hideSongStatus, .nerdStats]
+        case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .listenTogetherButton,
+                                     .queueHistory, .hideSongStatus, .nerdStats]
         }
     }
 }
@@ -51,7 +51,7 @@ enum SettingsRowID: String, Identifiable {
     case showTotalDuration, animatedCover, hideLyricsPreview, lyricsSources
     case imageCache, listeningHistory
     case replay, exportData, importData
-    case playNextOnSwipe, dontRepeat, hideVolumeBar, queueHistory, hideSongStatus, nerdStats
+    case playNextOnSwipe, dontRepeat, hideVolumeBar, listenTogetherButton, queueHistory, hideSongStatus, nerdStats
 
     var id: String { rawValue }
 
@@ -76,6 +76,7 @@ enum SettingsRowID: String, Identifiable {
         case .playNextOnSwipe: return ["Lire ensuite en glissant", "glisser", "file", "swipe"]
         case .dontRepeat: return ["Ne pas répéter les chansons dans la session actuelle", "radio", "suggestions"]
         case .hideVolumeBar: return ["Masquer la barre de volume", "volume", "lecteur"]
+        case .listenTogetherButton: return ["Afficher le bouton Écouter ensemble", "party", "jam", "sortie", "écouteurs", "lecteur"]
         case .queueHistory: return ["Afficher l'historique de la file", "lecteur", "file", "historique"]
         case .hideSongStatus: return ["Masquer le statut du titre", "lecteur", "lecture depuis"]
         case .nerdStats: return ["Afficher les statistiques techniques", "debug", "débit", "codec"]
@@ -98,6 +99,7 @@ struct SettingsView: View {
     @State private var query = ""
     @AppStorage(AppPrefs.wifiQuality) private var wifiQuality = AudioQuality.medium.rawValue
     @AppStorage(AppPrefs.cellularQuality) private var cellularQuality = AudioQuality.medium.rawValue
+    @ObservedObject private var party = ListenTogether.shared
     /// Pushed inside another navigation stack rather than shown as a sheet.
     var embedded = false
 
@@ -131,6 +133,14 @@ struct SettingsView: View {
                         AccountSettingsView()
                     } label: {
                         accountRow
+                    }
+                    NavigationLink {
+                        ListenTogetherView()
+                    } label: {
+                        SettingsLabel(icon: "person.3", title: "Écouter ensemble",
+                                      subtitle: party.code.map { "Dans une session · \($0)" }
+                                          ?? "Partagez un code et écoutez la même musique, en même temps",
+                                      value: party.inParty && party.members.count > 1 ? "\(party.members.count)" : nil)
                     }
                 }
                 Section("Qualité audio") {
@@ -292,6 +302,7 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.squareVideoThumbnails) private var squareVideos = false
     @AppStorage(AppPrefs.showTotalDuration) private var showTotalDuration = false
     @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
+    @AppStorage(AppPrefs.showListenTogetherButton) private var listenTogetherButton = false
     @AppStorage(AppPrefs.hideSongStatus) private var hideSongStatus = false
     @AppStorage(AppPrefs.showNerdStats) private var showNerdStats = false
     @AppStorage(QueuePrefs.showHistoryKey) private var showQueueHistory = false
@@ -420,6 +431,10 @@ struct SettingsRowView: View {
         case .hideVolumeBar:
             SettingsToggle(icon: "speaker.slash", title: "Masquer la barre de volume",
                            subtitle: "Retire le curseur de volume du lecteur principal", isOn: $hideVolumeBar)
+        case .listenTogetherButton:
+            SettingsToggle(icon: "person.3", title: "Afficher le bouton Écouter ensemble",
+                           subtitle: "Si désactivé, le lecteur n'affiche que le bouton de sortie audio entre les paroles et la file d'attente",
+                           isOn: $listenTogetherButton)
         case .queueHistory:
             SettingsToggle(icon: "clock.arrow.circlepath", title: "Afficher l'historique de la file",
                            subtitle: "Affiche jusqu'à 25 titres déjà écoutés au-dessus de « En cours de lecture » dans la file",

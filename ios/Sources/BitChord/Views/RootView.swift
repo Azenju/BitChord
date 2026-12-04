@@ -30,6 +30,17 @@ struct RootView: View {
                 get: { navigator.songInfo.flatMap { $0.fromPlayer ? nil : $0 } },
                 set: { navigator.songInfo = $0 }
             )) { SongInfoSheet(song: $0.song) }
+            // A party invite (bitchord://party/CODE or …/invite/CODE).
+            .onOpenURL { url in
+                guard let parsed = JamInviteLink.parse(url.absoluteString) else { return }
+                player.showNowPlaying = false
+                navigator.partyInvite = PartyInvite(code: parsed.code, server: parsed.server)
+            }
+            .sheet(item: $navigator.partyInvite) { invite in
+                NavigationStack { ListenTogetherView(invite: invite) }
+            }
+            // A party this phone was in before the app went away is rejoined.
+            .task { _ = ListenTogether.shared }
             .sheet(isPresented: $player.showNowPlaying) {
                 NowPlayingView()
                     .presentationDragIndicator(.hidden)

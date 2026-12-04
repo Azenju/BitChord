@@ -16,6 +16,10 @@ struct NowPlayingView: View {
     @AppStorage(AppPrefs.showNerdStats) private var showNerdStats = false
     @AppStorage(AppPrefs.squareVideoThumbnails) private var squareVideo = false
     @State private var videoFullscreen = false
+    @AppStorage(AppPrefs.showListenTogetherButton) private var showPartyButton = false
+    @ObservedObject private var party = ListenTogether.shared
+    @State private var partyPage = false
+    @State private var partyMembers = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
     private var videoMode: Bool { player.current?.isVideo == true }
@@ -136,6 +140,17 @@ struct NowPlayingView: View {
             if let song = player.current { MusicVideoFullscreen(videoId: song.videoId, clock: player.clock) }
         }
         .onChange(of: videoMode) { _, video in if !video { videoFullscreen = false } }
+        .sheet(isPresented: $partyPage) {
+            NavigationStack { ListenTogetherView() }
+                .environmentObject(account)
+                .environment(\.colorScheme, .dark)
+        }
+        .sheet(isPresented: $partyMembers) {
+            ListenTogetherMembersSheet()
+                .environmentObject(account)
+                .presentationDetents([.medium, .large])
+                .environment(\.colorScheme, .dark)
+        }
         .sheet(item: Binding(
             get: { navigator.playlistTarget.flatMap { $0.fromPlayer ? $0 : nil } },
             set: { navigator.playlistTarget = $0 }
@@ -326,6 +341,9 @@ struct NowPlayingView: View {
                     .frame(width: 60, height: 60).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
+            // Faded and inert while the host holds the controls, so the row keeps its shape.
+            .opacity(party.controlsLocked ? 0.3 : 1)
+            .disabled(party.controlsLocked)
             .frame(maxWidth: .infinity)
             Button { player.togglePlay() } label: {
                 ZStack {
@@ -348,6 +366,8 @@ struct NowPlayingView: View {
                     .frame(width: 60, height: 60).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
+            .opacity(party.controlsLocked ? 0.3 : 1)
+            .disabled(party.controlsLocked)
             .frame(maxWidth: .infinity)
         }
         .frame(height: 92)
@@ -385,6 +405,22 @@ struct NowPlayingView: View {
                         .background(.white.opacity(0.12), in: Capsule())
                         .clipShape(Capsule())
                         .transition(.opacity.animation(.easeOut(duration: 0.18).delay(0.14)))
+                    } else if showPartyButton || party.inParty {
+                        // Output and Listen Together in one capsule (OutputPartyPill).
+                        HStack(spacing: 0) {
+                            AirPlayButton()
+                                .frame(width: Self.pillSegment, height: Self.bottomAction)
+                            pillDivider
+                            PillSegment(systemImage: "person.fill",
+                                        trailing: party.inParty ? "\(party.members.count)" : nil,
+                                        highlighted: party.inParty) {
+                                if party.inParty { partyMembers = true } else { partyPage = true }
+                            }
+                        }
+                        .frame(height: Self.bottomAction)
+                        .background(.white.opacity(0.12), in: Capsule())
+                        .clipShape(Capsule())
+                        .transition(.opacity.animation(.easeOut(duration: 0.14)))
                     } else {
                         AirPlayButton()
                             .frame(width: Self.bottomAction, height: Self.bottomAction)
@@ -452,6 +488,8 @@ private struct BottomGlyph: View {
 private struct PillSegment: View {
     var systemImage: String?
     var label: String? = nil
+    /// A count beside the glyph (the party's members).
+    var trailing: String? = nil
     var highlighted = false
     let action: () -> Void
 
@@ -462,7 +500,10 @@ private struct PillSegment: View {
         } label: {
             ZStack {
                 if let systemImage {
-                    Image(systemName: systemImage).font(.system(size: 19, weight: .medium))
+                    HStack(spacing: 4) {
+                        Image(systemName: systemImage).font(.system(size: 19, weight: .medium))
+                        if let trailing { Text(trailing).font(.system(size: 15, weight: .semibold)).monospacedDigit() }
+                    }
                 } else if let label {
                     Text(label).font(.system(size: 17, weight: .bold))
                 }

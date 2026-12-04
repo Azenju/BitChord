@@ -459,5 +459,37 @@ let brainz = String(data: ListenBrainz.body(PendingScrobble(artist: "A", track: 
 check(brainz.contains(#""listen_type":"single""#) && brainz.contains(#""listened_at":1700000000"#) && brainz.contains(#""duration_ms":200000"#),
       "listenbrainz: a single listen: \(brainz)")
 
+// Listen Together
+check(PartyCode.normalize("ab c1o2") == "ABC102" && PartyCode.normalize("abcdl1") == "ABCD11" && PartyCode.normalize("abc") == nil,
+      "party: codes normalise like the server's")
+var partyClock = PartyClock()
+partyClock.sample(sentMs: 1_000, serverMs: 5_100, receivedMs: 1_200)
+partyClock.sample(sentMs: 2_000, serverMs: 9_999, receivedMs: 2_900)
+check(partyClock.synced && partyClock.offsetMs == 4_000 && partyClock.serverNow(10_000) == 14_000,
+      "party: the shortest round trip sets the offset: \(partyClock.offsetMs)")
+let statePlaying = PartyPlayback(json: json(#"{"seq":4,"isPlaying":true,"positionMs":42000,"anchorMs":100000,"track":{"videoId":"abcdefghijk","title":"T","durationMs":200000}}"#))
+check(PartyClock.playhead(statePlaying, serverNow: 103_500) == 45_500 && PartyClock.playhead(statePlaying, serverNow: 99_000) == 42_000,
+      "party: the playhead runs from the anchor, held before it")
+let welcome = PartyFrame.parse(#"{"type":"welcome","serverMs":5,"you":{"memberId":"m1","displayName":"Moi","isHost":true},"party":{"code":"ABC123","maxMembers":5,"members":[{"memberId":"m1","connected":true}],"queue":{"seq":2,"index":0,"items":[{"videoId":"abcdefghijk"}]},"playback":{"seq":3}}}"#)
+if case .welcome(let you, let party, _)? = welcome {
+    check(you?.isHost == true && party.code == "ABC123" && party.queue.items.first?.videoId == "abcdefghijk" && party.playback.seq == 3,
+          "party: a welcome frame reads")
+} else {
+    check(false, "party: a welcome frame reads")
+}
+check(PartyFrame.control("seek", ["positionMs": 9]) == #"{"action":"seek","positionMs":9,"type":"control"}"#, "party: a control frame")
+check(JamInviteLink.parse("https://bitchord.kushagrasingh.in/invite/abc123")?.code == "ABC123"
+      && JamInviteLink.parse("bitchord://party/XYZ789?server=https%3A%2F%2Fmy.host")?.server == "https://my.host"
+      && JamInviteLink.url("abc123") == "https://bitchord.kushagrasingh.in/invite/ABC123", "party: invite links")
+
+if case .activity(let entry)? = PartyFrame.parse(#"{"type":"activity","action":"pause","by":"Léa","atMs":77}"#) {
+    check(entry.by == "Léa" && entry.atMs == 77 && entry.action == "pause", "party: an activity frame reads")
+} else {
+    check(false, "party: an activity frame reads")
+}
+let preview = PartyPreview(json: json(#"{"code":"ABC123","hostName":"Sam","memberCount":2,"maxMembers":4,"isFull":false,"members":[{"displayName":"Sam","isHost":true},{"displayName":"Léa"}]}"#))
+check(preview.hostName == "Sam" && preview.memberCount == 2 && preview.members.count == 2 && preview.members[0].isHost,
+      "party: a preview reads")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

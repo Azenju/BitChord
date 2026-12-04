@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct BitChordApp: App {
-    @StateObject private var player = PlayerModel()
+    @StateObject private var player = PlayerModel.shared
     @StateObject private var library = LibraryStore.shared
     @StateObject private var account = AccountStore.shared
 
