@@ -72,7 +72,8 @@ jobs:
   typecheck:
     name: Type-check (iOS SDK)
     if: github.event_name == 'workflow_dispatch' && inputs.typecheck_only
-    runs-on: macos-latest
+    # Intel: the arm64 Macs are often short of capacity.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     defaults:
       run:
