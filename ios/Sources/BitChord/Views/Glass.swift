@@ -202,6 +202,23 @@ struct ArtPalette: Equatable {
         return from(image)
     }
 
+    /// Apple's own colours for an artist's picture (keyColors), held to the
+    /// same dark page and bright tint as a palette read off the image.
+    static func from(background: UInt32, accent: UInt32) -> ArtPalette {
+        func hsb(_ rgb: UInt32) -> (CGFloat, CGFloat, CGFloat) {
+            let color = UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                                blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+            var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 0
+            color.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
+            return (hue, sat, bri)
+        }
+        let (hue, sat, bri) = hsb(background)
+        let (tintHue, tintSat, tintBri) = hsb(accent)
+        let base = UIColor(hue: hue, saturation: min(sat * 1.1, 0.85), brightness: min(max(bri * 0.55, 0.16), 0.38), alpha: 1)
+        let tint = UIColor(hue: tintHue, saturation: min(tintSat, 0.55), brightness: max(tintBri, 0.85), alpha: 1)
+        return ArtPalette(base: Color(base), accent: Color(tint))
+    }
+
     /// Averages a 16 × 16 copy, leaning on saturated pixels so a grey border
     /// doesn't win over the picture's actual colour.
     static func from(_ image: UIImage) -> ArtPalette {

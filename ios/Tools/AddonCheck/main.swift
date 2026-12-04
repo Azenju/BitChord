@@ -282,5 +282,18 @@ check(community.count == 1, "canvas: community entries without a clip skipped")
 check(CommunityCanvas.find(in: community, title: "Blinding Lights (Official Audio)", artist: "The Weeknd", album: nil)?.url.absoluteString == "https://c/1.mp4"
       && CommunityCanvas.find(in: community, title: "Blinding Lights", artist: "The Weeknd", album: "Dawn FM") == nil, "canvas: community index matched")
 
+// Apple artist header
+let artistHTML = #"<html><script type="application/json" id="serialized-server-data">[{"data":{"sections":[{"items":[{"artistLogo":{"dictionary":{"url":"https://is1/logo/{w}x{h}bb.{f}","width":2000,"height":500}},"artwork":{"dictionary":{"url":"https://is1/hero/{w}x{h}{c}.{f}","width":3000,"height":2000,"bgColor":"1a2b3c","textColor1":"f0e0d0"}},"videoArtwork":{"dictionary":{"motionArtistSquare1x1":{"video":"https://mvod/artist.m3u8","previewFrame":{"bgColor":"102030","textColor1":"ffffff"}}}},"keyColor":"fa2d48"}]}]}}]</script></html>"#
+let artistArt = AppleArtistArtRepository.parse(artistHTML)
+check(artistArt?.heroURL.absoluteString == "https://is1/hero/1200x800bb.jpg" && artistArt?.logoURL?.absoluteString == "https://is1/logo/1000x250bb.png"
+      && artistArt?.logoAspect == 4 && artistArt?.videoURL?.absoluteString == "https://mvod/artist.m3u8",
+      "apple artist: hero, logo and clip: \(String(describing: artistArt))")
+check(artistArt?.background == 0x102030 && artistArt?.accent == 0xFFFFFF && artistArt?.keyColor == 0xFA2D48, "apple artist: the clip's own colours")
+let plainArtistHTML = #"<script id="serialized-server-data">{"artistLogo":null,"artwork":null,"colorBackdropArtwork":{"dictionary":{"url":"https://is1/bd/{w}x{h}.{f}","width":100,"height":100,"bgColor":"000000"}}}</script>"#
+let plainArt = AppleArtistArtRepository.parse(plainArtistHTML)
+check(plainArt?.logoURL == nil && plainArt?.videoURL == nil && plainArt?.heroURL.absoluteString == "https://is1/bd/1200x1200.jpg"
+      && plainArt?.accent == 0, "apple artist: no logo, backdrop artwork")
+check(AppleArtistArtRepository.parse("<html></html>") == nil, "apple artist: a page without the data")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

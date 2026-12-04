@@ -16,7 +16,13 @@ struct BrowseView: View {
     @State private var saved: Bool?
     @State private var subscribed: Bool?
     @ObservedObject private var account = AccountStore.shared
+    @ObservedObject private var canvasSettings = CanvasSettings.shared
     @Environment(\.dismiss) private var dismissPage
+    /// Apple Music's photo, title logo and clip for an artist, once proved to be them.
+    @State private var appleArt: AppleArtistArt?
+    /// An album's animated cover, or an artist's clip.
+    @State private var canvas: CanvasArtwork?
+    @State private var viewport = CGSize(width: 390, height: 844)
 
     private var isArtist: Bool { route.browseId.hasPrefix("UC") }
     private var isAlbum: Bool { route.browseId.hasPrefix("MPRE") }
@@ -43,7 +49,9 @@ struct BrowseView: View {
                 .padding(.bottom, 24)
             }
         }
-        .ignoresSafeArea(edges: isCollection ? [] : .top)
+        // The artist photo runs up under the bar; a release's sleeve is framed below it.
+        .ignoresSafeArea(edges: isArtist ? .top : [])
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .background(background.ignoresSafeArea())
         .environment(\.colorScheme, isCollection ? colorScheme : .dark)
         .overlay { LoadingOverlay(isLoading: isLoading, error: error, isEmpty: page == nil) { Task { await load() } } }
@@ -63,6 +71,9 @@ struct BrowseView: View {
             Button("Supprimer", role: .destructive) { deletePlaylist() }
         }
         .task(id: route) { if page == nil { await load() } }
+        .task(id: MotionLookup(title: page?.title, credit: releaseCredit, songs: page?.songs.count ?? -1, allowed: canvasSettings.allowedNow)) {
+            await lookUpMotion()
+        }
         .miniPlayerInset()
     }
 
@@ -72,8 +83,8 @@ struct BrowseView: View {
         if isCollection {
             Color(uiColor: .systemBackground)
         } else {
-            LinearGradient(colors: [palette.base, palette.base.opacity(0.85), Color(white: 0.06)],
-                           startPoint: .top, endPoint: .bottom)
+            // One flat colour: the artist photo dissolves into it, a release's sleeve sits framed on it.
+            palette.base
         }
     }
 
@@ -155,93 +166,176 @@ struct BrowseView: View {
 
     // MARK: Headers
 
-    /// Album and playlist: square sleeve, title, credit in the page's tint, meta,
-    /// then Play (white) and Shuffle (glass).
+    /// Album and playlist (ReleaseHeader): the framed sleeve, its clip inside
+    /// the frame, the title, the credit (tap for the artist), the meta line,
+    /// then Shuffle · Play · Add to library.
     private func releaseHeader(_ page: BrowsePage) -> some View {
-        VStack(spacing: 0) {
-            FadingHero(url: page.thumbnailURL.map(largeArtwork), aspect: 1)
-                .padding(.bottom, -56)
-            VStack(spacing: 2) {
-                Text(page.title)
-                    .font(.system(size: 22, weight: .bold))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                if let credit = page.credit {
+        let sleeve = max(min(viewport.width * 0.76, viewport.height * 0.5), 120)
+        let artist = page.songs.first
+        return VStack(spacing: 0) {
+            ZStack {
+                palette.base.opacity(0.6)
+                AsyncImage(url: page.thumbnailURL.map(largeArtwork), transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+                }
+                if let canvas, isAlbum {
+                    FadingCanvas(canvas: canvas)
+                }
+            }
+            .frame(width: sleeve, height: sleeve)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
+            .padding(.top, 8)
+
+            Text(page.title)
+                .font(Typo.headlineMedium)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.horizontal, Self.headerGutter)
+                .padding(.top, 20)
+            if let credit = releaseCredit, !credit.isEmpty {
+                Button {
+                    if let id = artist?.artistId { Navigator.shared.open(BrowseRoute(browseId: id, title: artist?.artist ?? credit)) }
+                } label: {
                     Text(credit)
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 19, weight: .regular))
                         .foregroundStyle(palette.accent)
                         .lineLimit(1)
                 }
-                if !page.meta.isEmpty {
-                    Text(page.meta.uppercased())
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                }
+                .buttonStyle(.plain)
+                .disabled(artist?.artistId == nil)
+                .padding(.horizontal, Self.headerGutter)
+                .padding(.top, 2)
             }
-            .padding(.horizontal, Theme.gutter)
+            if !page.meta.isEmpty {
+                Text(page.meta)
+                    .font(Typo.labelMedium)
+                    .foregroundStyle(palette.accent.opacity(0.8))
+                    .lineLimit(1)
+                    .padding(.horizontal, Self.headerGutter)
+                    .padding(.top, 4)
+            }
             if !page.songs.isEmpty {
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
+                    LightCircleButton(systemImage: "shuffle") { player.shuffle(page.songs, source: page.title) }
                     ActionPill(title: "Lecture", systemImage: "play.fill", filled: true) {
                         player.play(page.songs, source: page.title)
                     }
-                    ActionPill(title: "Aléatoire", systemImage: "shuffle") {
-                        player.shuffle(page.songs, source: page.title)
+                    let playlistId = page.playlistId ?? (route.browseId.hasPrefix("VL") ? route.browseId : nil)
+                    let isSaved = saved ?? false
+                    LightCircleButton(systemImage: isSaved ? "checkmark" : "plus",
+                                      enabled: account.isSignedIn && playlistId != nil && !page.isEditable) {
+                        guard let playlistId else { return }
+                        saved = !isSaved
+                        Navigator.shared.perform(isSaved ? "Retiré de la bibliothèque" : "Ajouté à la bibliothèque") {
+                            try await InnerTube.shared.savePlaylist(playlistId, saved: !isSaved)
+                        }
                     }
                 }
-                .padding(.horizontal, Theme.gutter)
+                .frame(maxWidth: 420)
+                .padding(.horizontal, Self.headerGutter)
                 .padding(.top, 18)
             }
         }
+        .frame(maxWidth: .infinity)
         .padding(.bottom, 18)
     }
 
-    /// Artist: a hero photo under the name, then shuffle · ▶ · radio.
+    /// Artist (ArtistHeader, PageBackground): the photo, or Apple's clip, the
+    /// page's width and a little taller, dissolving into the page colour;
+    /// Apple's title logo over its foot where there is one, the name until it
+    /// has drawn; then Shuffle · Play · Subscribe.
     private func artistHeader(_ page: BrowsePage) -> some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .bottomLeading) {
-                FadingHero(url: page.thumbnailURL.map(largeArtwork), aspect: 1)
-                Text(page.title)
-                    .font(.system(size: 38, weight: .heavy))
-                    .tracking(-0.8)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.6)
-                    .shadow(color: .black.opacity(0.35), radius: 10)
-                    .padding(.horizontal, Theme.gutter)
-                    .padding(.bottom, 64)
+        let width = viewport.width
+        let artHeight = min(width / 0.95, viewport.height * 0.6)
+        return VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                ArtistBackdrop(url: appleArt?.heroURL ?? page.thumbnailURL.map(largeArtwork), canvas: canvas, wash: palette.base)
+                    .frame(width: width, height: artHeight)
+                ZStack(alignment: .bottom) {
+                    Color.clear.frame(height: max(artHeight + 44 - 64, 0))
+                    ArtistTitle(name: page.title, logo: appleArt?.logoURL, aspect: appleArt?.logoAspect ?? 1,
+                                width: width, artHeight: artHeight)
+                }
             }
-            .padding(.bottom, -48)
             if !page.meta.isEmpty || !page.subtitle.isEmpty {
                 Text(page.meta.isEmpty ? page.subtitle : page.meta)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.gutter)
+                    .font(Typo.labelMedium)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .padding(.horizontal, Self.headerGutter)
                     .padding(.bottom, 14)
             }
-            HStack(spacing: 22) {
-                GlassCircleButton(systemImage: "shuffle", size: 50, glyph: 18) {
-                    player.shuffle(page.songs, source: page.title)
+            if !page.songs.isEmpty {
+                HStack(spacing: 24) {
+                    LightCircleButton(systemImage: "shuffle", size: 52) { player.shuffle(page.songs, source: page.title) }
+                    PunchedPlayButton(size: 70, fill: appleArt?.keyColor.map { Color(hex: $0) } ?? .white) {
+                        player.play(page.songs, source: page.title)
+                    }
+                    let isSubscribed = subscribed ?? page.subscribed ?? false
+                    LightCircleButton(systemImage: isSubscribed ? "star.fill" : "star", size: 52,
+                                      enabled: account.isSignedIn) {
+                        subscribed = !isSubscribed
+                        Navigator.shared.perform(isSubscribed ? "Abonnement annulé" : "Abonné à \(page.title)") {
+                            try await InnerTube.shared.setSubscribed(channelId: route.browseId, !isSubscribed)
+                        }
+                    }
                 }
-                Button {
-                    player.play(page.songs, source: page.title)
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(.black)
-                        .offset(x: 2)
-                        .frame(width: 66, height: 66)
-                        .background(.white, in: Circle())
+                .padding(.horizontal, Self.headerGutter)
+                .padding(.bottom, 22)
+            }
+        }
+    }
+
+    /// The inset the header text and the action row share (HEADER_GUTTER).
+    static let headerGutter: CGFloat = Theme.gutter + 8
+
+    /// Who made a release, as the catalogue services know them: the header's
+    /// credit, or the tracks' own when the header leaves it out.
+    private var releaseCredit: String? {
+        guard let page else { return nil }
+        if let credit = page.credit, !credit.isEmpty { return credit }
+        return page.songs.first?.artist
+    }
+
+    private struct MotionLookup: Equatable {
+        var title: String?
+        var credit: String?
+        var songs: Int
+        var allowed: Bool
+    }
+
+    /// An album's clip from the same lookups the player uses; an artist's
+    /// from the Apple lookup that finds its photo, once the songs are in,
+    /// since they are what proves Apple's artist is this one.
+    private func lookUpMotion() async {
+        guard let page, !isCollection else { return }
+        if isArtist {
+            if appleArt == nil { appleArt = AppleArtistArtRepository.cached(route.browseId) }
+            if !page.songs.isEmpty || !page.shelves.isEmpty {
+                let found = await AppleArtistArtRepository.artFor(browseId: route.browseId, artistName: page.title) {
+                    AppleCatalogue.titlesOf(page)
                 }
-                .buttonStyle(PressScaleStyle())
-                .disabled(page.songs.isEmpty)
-                GlassCircleButton(systemImage: "dot.radiowaves.left.and.right", size: 50, glyph: 18) {
-                    if let first = page.songs.first { player.startRadio(from: first, source: "Radio \(page.title)") }
+                guard !Task.isCancelled else { return }
+                if let found {
+                    appleArt = found
+                    withAnimation(.easeInOut(duration: 0.4)) {
+                        palette = ArtPalette.from(background: found.background, accent: found.accent)
+                    }
                 }
             }
-            .padding(.bottom, 22)
+            canvas = canvasSettings.allowedNow ? appleArt?.videoURL.map { CanvasArtwork(url: $0) } : nil
+            return
+        }
+        guard isAlbum, canvasSettings.allowedNow else {
+            canvas = nil
+            return
+        }
+        guard let credit = releaseCredit, !credit.isEmpty else { return }
+        // The credit can fill in once the tracks load: keep a playing clip if a second pass finds nothing.
+        if let found = await CanvasRepository.shared.canvas(album: page.title, artist: credit), !Task.isCancelled {
+            canvas = found
         }
     }
 
@@ -323,7 +417,10 @@ struct BrowseView: View {
             error = nil
             if !isCollection {
                 let colours = await ArtPalette.load(fresh.thumbnailURL)
-                withAnimation(.easeInOut(duration: 0.4)) { palette = colours }
+                // Apple's own colours for the artist's picture win once they are in.
+                if !(isArtist && appleArt != nil) {
+                    withAnimation(.easeInOut(duration: 0.4)) { palette = colours }
+                }
             }
         } catch {
             self.error = error.localizedDescription
@@ -358,5 +455,162 @@ struct FadingHero: View {
                     .init(color: .clear, location: 1),
                 ], startPoint: .top, endPoint: .bottom)
             )
+    }
+}
+
+/// A clip over a still, shown once a frame of it is on screen.
+struct FadingCanvas: View {
+    let canvas: CanvasArtwork
+    var playing = true
+    @State private var rendered = false
+
+    var body: some View {
+        CanvasVideo(canvas: canvas, playing: playing, onRendered: { if rendered != $0 { rendered = $0 } })
+            .id(canvas.url)
+            .opacity(rendered ? 1 : 0)
+            .animation(.easeInOut(duration: 0.4), value: rendered)
+    }
+}
+
+/// The artist photo behind the header (PageBackground): Apple's clip over it
+/// when there is one; its foot blurred, then dissolved into the page colour.
+private struct ArtistBackdrop: View {
+    let url: URL?
+    let canvas: CanvasArtwork?
+    let wash: Color
+
+    var body: some View {
+        ZStack {
+            wash.opacity(0.6)
+            photo
+            if let canvas {
+                FadingCanvas(canvas: canvas)
+            } else {
+                // The picture loses its detail before its colour. Not under a
+                // clip: a still blurred over a moving foot would freeze it.
+                photo
+                    .blur(radius: 48, opaque: true)
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0.55),
+                        .init(color: .black, location: 0.85),
+                    ], startPoint: .top, endPoint: .bottom))
+            }
+            LinearGradient(stops: [
+                .init(color: wash.opacity(0), location: 0.45),
+                .init(color: wash.opacity(0.30), location: 0.65),
+                .init(color: wash.opacity(0.72), location: 0.82),
+                .init(color: wash.opacity(0.95), location: 0.94),
+                .init(color: wash, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        }
+        .clipped()
+    }
+
+    private var photo: some View {
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+            if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+        }
+    }
+}
+
+/// Apple's title logo, capped at 82 % of the width and 30 % of the photo's
+/// height; the name stands in until it has drawn, or if it never does.
+private struct ArtistTitle: View {
+    let name: String
+    let logo: URL?
+    let aspect: Double
+    let width: CGFloat
+    let artHeight: CGFloat
+
+    var body: some View {
+        if let logo {
+            let ratio = CGFloat(min(max(aspect, 0.4), 6))
+            let height = min(width * 0.82 / ratio, artHeight * 0.30)
+            AsyncImage(url: logo, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFit()
+                        .frame(width: height * ratio, height: height)
+                        .padding(.top, 14)
+                        .padding(.bottom, 20)
+                } else {
+                    nameText
+                }
+            }
+        } else {
+            nameText
+        }
+    }
+
+    private var nameText: some View {
+        Text(name)
+            .font(Typo.displayLarge)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .padding(.horizontal, BrowseView.headerGutter)
+            .padding(.top, 14)
+            .padding(.bottom, 7)
+    }
+}
+
+/// Shuffle and its partners beside Play: a light veil with a hairline edge
+/// (CircleIconButton), dimmed rather than dropped when it can't be used.
+struct LightCircleButton: View {
+    let systemImage: String
+    var size: CGFloat = 50
+    var enabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.44 * 0.8, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(.white.opacity(0.07), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.38)
+    }
+}
+
+/// The artist page's Play (PlayCircle): a filled circle with the triangle
+/// punched out of it, so the page shows through, as Apple's does.
+struct PunchedPlayButton: View {
+    let size: CGFloat
+    let fill: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            action()
+        } label: {
+            Canvas { context, canvasSize in
+                context.fill(Path(ellipseIn: CGRect(origin: .zero, size: canvasSize)), with: .color(fill))
+                let box = min(canvasSize.width, canvasSize.height) * 0.56
+                let unit = box / 24
+                let origin = CGPoint(x: (canvasSize.width - box) / 2, y: (canvasSize.height - box) / 2)
+                var triangle = Path()
+                triangle.move(to: CGPoint(x: origin.x + 6.8 * unit, y: origin.y + 4.8 * unit))
+                triangle.addLine(to: CGPoint(x: origin.x + 19.2 * unit, y: origin.y + 12 * unit))
+                triangle.addLine(to: CGPoint(x: origin.x + 6.8 * unit, y: origin.y + 19.2 * unit))
+                triangle.closeSubpath()
+                context.blendMode = .destinationOut
+                context.fill(triangle, with: .color(.black))
+                context.stroke(triangle, with: .color(.black),
+                               style: StrokeStyle(lineWidth: 2 * unit, lineCap: .round, lineJoin: .round))
+            }
+            .compositingGroup()
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("Lecture")
     }
 }
