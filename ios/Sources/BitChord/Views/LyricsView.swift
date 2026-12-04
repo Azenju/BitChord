@@ -33,6 +33,35 @@ enum LyricStyle {
     static let settle = Animation.spring(duration: 0.4, bounce: 0.1)
 }
 
+/// The panel's type at one size: the lead line's, with the backing vocal,
+/// the translation and the gap under a row all kept in proportion to it.
+struct LyricMetrics {
+    var size: CGFloat = LyricStyle.size
+
+    var scale: CGFloat { size / LyricStyle.size }
+    var font: Font { .system(size: size, weight: .bold) }
+    var backingSize: CGFloat { LyricStyle.backingSize * scale }
+    var backingFont: Font { .system(size: backingSize, weight: .bold) }
+    var translationFont: Font { .system(size: 20 * scale, weight: .semibold) }
+    /// The room under each row.
+    var rowGap: CGFloat { 30 * scale }
+}
+
+/// The lyrics alone, large, filling a landscape screen: no source, no
+/// buttons, no picking; a tap anywhere is handed back to whoever shows it.
+struct LyricsStage {
+    /// The lead line's point size.
+    var size: CGFloat
+    /// The height the lyrics scroll in.
+    var height: CGFloat
+    var onTap: () -> Void
+
+    /// Big enough to read from across a room, held back on a tablet.
+    static func size(forHeight height: CGFloat) -> CGFloat {
+        min(max(height * 0.12, 38), 64)
+    }
+}
+
 /// Which line is being sung: the last one whose stamp has passed.
 enum LyricCursor {
     static func index(_ lines: [LyricLine], atMs position: Double) -> Int {
@@ -48,6 +77,8 @@ enum LyricCursor {
 }
 
 struct LyricsPanel: View {
+    /// Set, the panel is the landscape stage (LyricsStage).
+    var stage: LyricsStage? = nil
     @EnvironmentObject private var player: PlayerModel
     @ObservedObject private var settings = LyricsSettings.shared
     /// While the listener scrolls, the panel stops following the song.
@@ -78,9 +109,16 @@ struct LyricsPanel: View {
         }
     }
 
+    private var metrics: LyricMetrics { LyricMetrics(size: stage?.size ?? LyricStyle.size) }
+
+    /// Where the sung line is held: high in the panel, a little lower on the stage.
+    private var anchor: UnitPoint { UnitPoint(x: 0.5, y: stage == nil ? 0.22 : 0.36) }
+
     private var lyricsList: some View {
         let lines = player.lyrics
         let current = active
+        let metrics = self.metrics
+        let anchor = self.anchor
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -90,7 +128,8 @@ struct LyricsPanel: View {
                             distance: index - current,
                             gapEndMs: index + 1 < lines.count ? lines[index + 1].timeMs : line.timeMs + 4_000,
                             translation: player.translations[line.id],
-                            blurInactive: settings.blurInactive
+                            blurInactive: settings.blurInactive,
+                            metrics: metrics
                         )
                         .id(line.id)
                         .background {
@@ -104,7 +143,9 @@ struct LyricsPanel: View {
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if picking {
+                            if let stage {
+                                stage.onTap()
+                            } else if picking {
                                 toggle(index)
                             } else {
                                 browsingUntil = .distantPast
@@ -112,6 +153,8 @@ struct LyricsPanel: View {
                             }
                         }
                         .onLongPressGesture(minimumDuration: 0.4) {
+                            // The stage only shows the words.
+                            guard stage == nil else { return }
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             if !picking {
                                 picks = []
@@ -121,8 +164,8 @@ struct LyricsPanel: View {
                         }
                     }
                 }
-                .padding(.top, 140)
-                .padding(.bottom, 320)
+                .padding(.top, stage.map { $0.height * 0.36 } ?? 140)
+                .padding(.bottom, stage.map { $0.height * 0.64 } ?? 320)
             }
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in
                 browsingUntil = Date().addingTimeInterval(3)
@@ -135,16 +178,18 @@ struct LyricsPanel: View {
                 // Picking holds the panel still, so the reader can choose.
                 guard !picking, Date() > browsingUntil, lines.indices.contains(index) else { return }
                 withAnimation(.spring(duration: 0.55, bounce: 0.08)) {
-                    proxy.scrollTo(lines[index].id, anchor: UnitPoint(x: 0.5, y: 0.22))
+                    proxy.scrollTo(lines[index].id, anchor: anchor)
                 }
             }
             .onAppear {
                 if lines.indices.contains(current) {
-                    proxy.scrollTo(lines[current].id, anchor: UnitPoint(x: 0.5, y: 0.22))
+                    proxy.scrollTo(lines[current].id, anchor: anchor)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if picking {
+                if stage != nil {
+                    EmptyView()
+                } else if picking {
                     LyricsPickBar(count: picks.count, onCancel: { endPicking() }, onShare: { share() })
                         .padding(.bottom, 6)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -235,6 +280,7 @@ private struct LyricRow: View {
     let gapEndMs: Int
     let translation: String?
     let blurInactive: Bool
+    var metrics = LyricMetrics()
     @EnvironmentObject private var player: PlayerModel
 
     private var isActive: Bool { distance == 0 }
@@ -247,7 +293,7 @@ private struct LyricRow: View {
                 gap
             } else {
                 content
-                    .padding(.bottom, 30)
+                    .padding(.bottom, metrics.rowGap)
                     .padding(trailing ? .leading : .trailing, 44)
             }
         }
@@ -260,9 +306,9 @@ private struct LyricRow: View {
 
     @ViewBuilder private var gap: some View {
         if isActive {
-            GapDots(startMs: line.timeMs, endMs: gapEndMs)
-                .frame(height: 40)
-                .padding(.bottom, 30)
+            GapDots(startMs: line.timeMs, endMs: gapEndMs, dot: 13 * metrics.scale)
+                .frame(height: 40 * metrics.scale)
+                .padding(.bottom, metrics.rowGap)
                 .transition(.scale(scale: 0.6, anchor: .leading).combined(with: .opacity))
         } else {
             Color.clear.frame(height: 0)
@@ -275,11 +321,11 @@ private struct LyricRow: View {
                 TimelineView(.animation(minimumInterval: nil, paused: !player.isPlaying)) { _ in
                     let now = player.liveLyricsMs
                     VStack(alignment: trailing ? .trailing : .leading, spacing: 6) {
-                        SungLine(line: line, positionMs: now, font: LyricStyle.font, size: LyricStyle.size,
+                        SungLine(line: line, positionMs: now, font: metrics.font, size: metrics.size,
                                  trailing: trailing)
                         if let backing = line.backing {
-                            SungLine(line: backing, positionMs: now, font: LyricStyle.backingFont,
-                                     size: LyricStyle.backingSize, trailing: trailing)
+                            SungLine(line: backing, positionMs: now, font: metrics.backingFont,
+                                     size: metrics.backingSize, trailing: trailing)
                                 .opacity(0.72)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
@@ -287,7 +333,7 @@ private struct LyricRow: View {
                 }
             } else {
                 Text(line.text)
-                    .font(LyricStyle.font)
+                    .font(metrics.font)
                     .tracking(-0.5)
                     .multilineTextAlignment(trailing ? .trailing : .leading)
                     .foregroundStyle(.white.opacity(LyricStyle.inactive))
@@ -295,7 +341,7 @@ private struct LyricRow: View {
             }
             if let translation {
                 Text(translation)
-                    .font(LyricStyle.translationFont)
+                    .font(metrics.translationFont)
                     .multilineTextAlignment(trailing ? .trailing : .leading)
                     .foregroundStyle(.white.opacity(isActive ? 0.85 : 0.4))
                     .fixedSize(horizontal: false, vertical: true)
@@ -463,6 +509,7 @@ struct WordFlow: Layout {
 private struct GapDots: View {
     let startMs: Int
     let endMs: Int
+    var dot: CGFloat = 13
     @EnvironmentObject private var player: PlayerModel
 
     var body: some View {
@@ -478,7 +525,7 @@ private struct GapDots: View {
                     let fill = min(max(progress * 3 - Double(index), 0), 1)
                     Circle()
                         .fill(.white.opacity(0.25 + 0.75 * fill))
-                        .frame(width: 13, height: 13)
+                        .frame(width: dot, height: dot)
                 }
             }
             .scaleEffect((0.76 + 0.24 * closing) * breathe, anchor: .leading)

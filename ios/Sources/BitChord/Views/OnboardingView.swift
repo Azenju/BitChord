@@ -18,6 +18,7 @@ struct OnboardingView: View {
     @State private var name = ListenTogether.shared.nickname
     @State private var showLogin = false
     @FocusState private var nameFocused: Bool
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         ZStack {
@@ -35,15 +36,15 @@ struct OnboardingView: View {
             // A tap on the backdrop puts the keyboard away.
             .onTapGesture { nameFocused = false }
 
-            Group {
-                if page == 0 {
-                    namePage.transition(pageTransition)
-                } else {
-                    connectPage.transition(pageTransition)
+            // On its side a phone is too short for a page: it scrolls.
+            if verticalSizeClass == .compact {
+                ScrollView(showsIndicators: false) {
+                    pages.padding(.vertical, 8)
                 }
+                .scrollDismissesKeyboard(.interactively)
+            } else {
+                pages
             }
-            .frame(maxWidth: 520)
-            .padding(.horizontal, 28)
         }
         .environment(\.colorScheme, .dark)
         .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
@@ -54,6 +55,19 @@ struct OnboardingView: View {
         .onChange(of: name) { _, new in
             if new.count > Self.nameLimit { name = String(new.prefix(Self.nameLimit)) }
         }
+    }
+
+    private var pages: some View {
+        Group {
+            if page == 0 {
+                namePage.transition(pageTransition)
+            } else {
+                connectPage.transition(pageTransition)
+            }
+        }
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity)
     }
 
     private var pageTransition: AnyTransition {

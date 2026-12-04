@@ -24,6 +24,9 @@ struct NowPlayingView: View {
     @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
     @State private var partyMembers = false
     @State private var lyricsOffsetOpen = false
+    /// The landscape lyrics' two buttons, up for a moment after a tap.
+    @State private var stageChrome = false
+    @State private var stageTick = 0
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
     /// A music video shows its picture, unless "Version musicale seule" plays it as audio.
@@ -47,109 +50,11 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let width = geo.size.width
-            ZStack(alignment: .top) {
-                PlayerBackdrop(image: player.artworkImage, palette: palette, theme: playerTheme, still: reduceAnimation)
-
-                // The sleeve, edge to edge, fading out into the page; its clip
-                // over it, as tall as the clip is, the dissolve kept to the
-                // banner's own height.
-                ZStack(alignment: .top) {
-                    Group {
-                        if fullBleed {
-                            HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
-                                .frame(width: width, height: width)
-                        } else {
-                            // "Pochette plein écran" off: the sleeve as a square, inset.
-                            HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage, fades: false)
-                                .frame(width: width - 48, height: width - 48)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
-                                .padding(.top, 40)
-                                .frame(width: width, height: width, alignment: .top)
-                        }
-                    }
-                    .opacity(clipShown || videoMode ? 0 : 1)
-                    if let canvas {
-                        let height = width / (clipAspect > 0 ? clipAspect : 1)
-                        CanvasVideo(
-                            canvas: canvas,
-                            playing: player.isPlaying && panel == .artwork,
-                            onAspect: { if abs(clipAspect - $0) > 0.001 { clipAspect = $0 } },
-                            onRendered: { if clipRendered != $0 { clipRendered = $0 } }
-                        )
-                        .id(canvas.url)
-                        .frame(width: width, height: height)
-                        .mask(BottomFadeMask(fraction: min(width * Self.heroFade / height, 1)))
-                        .opacity(clipShown ? 1 : 0)
-                    }
-                }
-                .frame(width: width, alignment: .top)
-                .overlay {
-                    // Across the player's width, the same gutters as everything
-                    // under it, centred where the sleeve's square sits.
-                    if videoMode, panel == .artwork, let song = player.current {
-                        MusicVideoCard(videoId: song.videoId, clock: player.clock, square: squareVideo) {
-                            videoFullscreen = true
-                        }
-                        .padding(.horizontal, squareVideo ? 48 : 24)
-                        .padding(.top, 40)
-                        .frame(width: width, height: width)
-                    }
-                }
-                .opacity(panel == .artwork ? 1 : 0)
-                .scaleEffect(panel == .artwork ? 1 : 1.08, anchor: .top)
-                .animation(.easeInOut(duration: 0.35), value: panel)
-                .animation(.easeInOut(duration: 0.4), value: clipShown)
-                .ignoresSafeArea(edges: .top)
-
-                // A clip tall enough to run on under the controls stays visible
-                // through them; the scrim keeps the text readable (PortraitClipScrim).
-                if clipShown && clipAspect < 0.7 {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .clear, location: 0.4),
-                        .init(color: .black.opacity(0.7), location: 1),
-                    ], startPoint: .top, endPoint: .bottom)
-                    .opacity(panel == .artwork ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.35), value: panel)
-                    .allowsHitTesting(false)
-                    .ignoresSafeArea()
-                }
-
-                VStack(spacing: 0) {
-                    header
-                    Group {
-                        switch panel {
-                        case .artwork:
-                            VStack(spacing: 0) {
-                                Spacer(minLength: 0)
-                                if showNerdStats, let stats = player.nerdStats {
-                                    // SleeveNerdStats: the measured stream at the sleeve's foot.
-                                    Text(stats)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.65))
-                                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 24)
-                                        .padding(.bottom, 8)
-                                }
-                                if let song = player.current {
-                                    BestPartPill(song: song).padding(.bottom, 8)
-                                }
-                            }
-                        case .lyrics:
-                            compactTitle.padding(.horizontal, 24).padding(.top, 6)
-                            LyricsPanel().padding(.horizontal, 24)
-                        case .queue:
-                            compactTitle.padding(.horizontal, 24).padding(.top, 6)
-                            QueuePanel()
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                    controls.padding(.horizontal, 24)
-                }
-                .padding(.bottom, max(geo.safeAreaInsets.bottom, 12))
+            // Wider than tall: the two columns, or the lyrics alone (LandscapePlayer).
+            if geo.size.width > geo.size.height {
+                landscape(geo)
+            } else {
+                portrait(geo)
             }
         }
         .foregroundStyle(.white)
@@ -194,6 +99,274 @@ struct NowPlayingView: View {
             guard let image else { return }
             withAnimation(.easeInOut(duration: 0.6)) { palette = ArtPalette.from(image) }
         }
+    }
+
+    // MARK: Portrait
+
+    @ViewBuilder private func portrait(_ geo: GeometryProxy) -> some View {
+        let width = geo.size.width
+        ZStack(alignment: .top) {
+            PlayerBackdrop(image: player.artworkImage, palette: palette, theme: playerTheme, still: reduceAnimation)
+
+            // The sleeve, edge to edge, fading out into the page; its clip
+            // over it, as tall as the clip is, the dissolve kept to the
+            // banner's own height.
+            ZStack(alignment: .top) {
+                Group {
+                    if fullBleed {
+                        HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
+                            .frame(width: width, height: width)
+                    } else {
+                        // "Pochette plein écran" off: the sleeve as a square, inset.
+                        HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage, fades: false)
+                            .frame(width: width - 48, height: width - 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                            .padding(.top, 40)
+                            .frame(width: width, height: width, alignment: .top)
+                    }
+                }
+                .opacity(clipShown || videoMode ? 0 : 1)
+                if let canvas {
+                    let height = width / (clipAspect > 0 ? clipAspect : 1)
+                    CanvasVideo(
+                        canvas: canvas,
+                        playing: player.isPlaying && panel == .artwork,
+                        onAspect: { if abs(clipAspect - $0) > 0.001 { clipAspect = $0 } },
+                        onRendered: { if clipRendered != $0 { clipRendered = $0 } }
+                    )
+                    .id(canvas.url)
+                    // Turned away and back, the new one shows only once it has a frame.
+                    .onDisappear { clipRendered = false }
+                    .frame(width: width, height: height)
+                    .mask(BottomFadeMask(fraction: min(width * Self.heroFade / height, 1)))
+                    .opacity(clipShown ? 1 : 0)
+                }
+            }
+            .frame(width: width, alignment: .top)
+            .overlay {
+                // Across the player's width, the same gutters as everything
+                // under it, centred where the sleeve's square sits.
+                if videoMode, panel == .artwork, let song = player.current {
+                    MusicVideoCard(videoId: song.videoId, clock: player.clock, square: squareVideo) {
+                        videoFullscreen = true
+                    }
+                    .padding(.horizontal, squareVideo ? 48 : 24)
+                    .padding(.top, 40)
+                    .frame(width: width, height: width)
+                }
+            }
+            .opacity(panel == .artwork ? 1 : 0)
+            .scaleEffect(panel == .artwork ? 1 : 1.08, anchor: .top)
+            .animation(.easeInOut(duration: 0.35), value: panel)
+            .animation(.easeInOut(duration: 0.4), value: clipShown)
+            .ignoresSafeArea(edges: .top)
+
+            // A clip tall enough to run on under the controls stays visible
+            // through them; the scrim keeps the text readable (PortraitClipScrim).
+            if clipShown && clipAspect < 0.7 {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .clear, location: 0.4),
+                    .init(color: .black.opacity(0.7), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                .opacity(panel == .artwork ? 1 : 0)
+                .animation(.easeInOut(duration: 0.35), value: panel)
+                .allowsHitTesting(false)
+                .ignoresSafeArea()
+            }
+
+            VStack(spacing: 0) {
+                header
+                Group {
+                    switch panel {
+                    case .artwork:
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if showNerdStats, let stats = player.nerdStats {
+                                // SleeveNerdStats: the measured stream at the sleeve's foot.
+                                Text(stats)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                    .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 24)
+                                    .padding(.bottom, 8)
+                            }
+                            if let song = player.current {
+                                BestPartPill(song: song).padding(.bottom, 8)
+                            }
+                        }
+                    case .lyrics:
+                        compactTitle.padding(.horizontal, 24).padding(.top, 6)
+                        LyricsPanel().padding(.horizontal, 24)
+                    case .queue:
+                        compactTitle.padding(.horizontal, 24).padding(.top, 6)
+                        QueuePanel()
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                controls.padding(.horizontal, 24)
+            }
+            .padding(.bottom, max(geo.safeAreaInsets.bottom, 12))
+        }
+    }
+
+    // MARK: Landscape
+
+    private static let landscapeGutter: CGFloat = 20
+    /// The strip along the top that holds the handle (LANDSCAPE_HANDLE_STRIP).
+    private static let handleStrip: CGFloat = 24
+
+    /// The lyrics up, nothing but the lyrics, large; otherwise two columns,
+    /// the sleeve and its row on the left, the credits and the transport or
+    /// the queue on the right (LandscapePlayer).
+    @ViewBuilder private func landscape(_ geo: GeometryProxy) -> some View {
+        ZStack {
+            PlayerBackdrop(image: player.artworkImage, palette: palette, theme: playerTheme, still: reduceAnimation)
+            if panel == .lyrics {
+                lyricsStage(geo).transition(.opacity)
+            } else {
+                landscapeColumns(geo).transition(.opacity)
+            }
+        }
+    }
+
+    private func landscapeColumns(_ geo: GeometryProxy) -> some View {
+        let gutter = Self.landscapeGutter
+        let width = min(geo.size.width, 1100)
+        let column = max((width - gutter * 3) / 2, 0)
+        let bottom: CGFloat = 12
+        let room = geo.size.height - Self.handleStrip - bottom
+        let side = max(min(column, room - Self.bottomAction - 14), 120)
+        let compact = geo.size.height < 330
+        return VStack(spacing: 0) {
+            landscapeHandle
+            HStack(alignment: .center, spacing: gutter) {
+                VStack(spacing: 14) {
+                    landscapeSleeve(side: side)
+                    actionRow.frame(width: side)
+                }
+                .frame(width: column)
+                Group {
+                    if panel == .queue {
+                        VStack(spacing: 0) {
+                            compactTitle.padding(.top, 6)
+                            QueuePanel()
+                        }
+                    } else {
+                        landscapeMain(compact: compact)
+                    }
+                }
+                .frame(width: column)
+                .frame(maxHeight: .infinity)
+            }
+            .frame(maxHeight: .infinity)
+            .padding(.horizontal, gutter)
+            .padding(.bottom, bottom)
+        }
+        .frame(width: width)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var landscapeHandle: some View {
+        Capsule()
+            .fill(.white.opacity(0.45))
+            .frame(width: 38, height: 5)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.handleStrip)
+            .contentShape(Rectangle())
+            .onTapGesture { dismiss() }
+    }
+
+    /// The sleeve as a square, or the music video in its place.
+    @ViewBuilder private func landscapeSleeve(side: CGFloat) -> some View {
+        if videoMode, let song = player.current {
+            MusicVideoCard(videoId: song.videoId, clock: player.clock, square: squareVideo) {
+                videoFullscreen = true
+            }
+            .frame(width: side, height: side)
+        } else {
+            HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage, fades: false)
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+        }
+    }
+
+    /// The credits, the line being sung, the scrubber, the transport and the
+    /// volume; on a short screen only what plays the song.
+    private func landscapeMain(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if let from = player.playingFrom, !hideSongStatus, !compact {
+                Text("Lecture depuis \(from)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
+            }
+            titleRow.padding(.bottom, 10)
+            if !compact { lyricPreview.padding(.bottom, 8) }
+            Scrubber(position: player.position, duration: player.duration, label: qualityLabel,
+                     showsTotal: showTotalDuration) { player.seek(to: $0) }
+            transport.padding(.vertical, compact ? 0 : 6)
+            if !hideVolumeBar && !compact {
+                VolumeSlider().frame(height: 32)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Only the lyrics, large, scrolling with the song. A tap brings up a way
+    /// back and play/pause for a moment; the screen stays awake meanwhile.
+    private func lyricsStage(_ geo: GeometryProxy) -> some View {
+        let stage = LyricsStage(size: LyricsStage.size(forHeight: geo.size.height), height: geo.size.height) {
+            tapStage()
+        }
+        return ZStack(alignment: .top) {
+            Color.black.opacity(0.25).ignoresSafeArea()
+            LyricsPanel(stage: stage)
+                .frame(maxWidth: 1000)
+                .padding(.horizontal, 32)
+                .frame(maxWidth: .infinity)
+            if stageChrome {
+                HStack(spacing: 0) {
+                    GlassCircleButton(systemImage: "chevron.down", size: 42, glyph: 17) { toggle(.lyrics) }
+                        .accessibilityLabel("Quitter les paroles")
+                    Spacer(minLength: 0)
+                    GlassCircleButton(systemImage: player.isPlaying ? "pause.fill" : "play.fill", size: 42, glyph: 17) {
+                        player.togglePlay()
+                        stageTick += 1
+                    }
+                    .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .transition(.opacity)
+            }
+        }
+        // Anywhere the lines and buttons leave free.
+        .contentShape(Rectangle())
+        .onTapGesture { tapStage() }
+        .persistentSystemOverlays(.hidden)
+        .task(id: stageTick) {
+            guard stageChrome else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { stageChrome = false }
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            stageChrome = false
+        }
+    }
+
+    private func tapStage() {
+        withAnimation(.easeInOut(duration: 0.2)) { stageChrome.toggle() }
+        if stageChrome { stageTick += 1 }
     }
 
     // MARK: Animated cover
