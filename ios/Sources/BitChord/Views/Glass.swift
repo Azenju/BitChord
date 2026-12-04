@@ -155,60 +155,6 @@ struct Wordmark: View {
     }
 }
 
-/// Absolute SVG path data: M, L, H, V, C, Z (what the app's vectors use).
-enum SVGPath {
-    static func parse(_ data: String) -> Path {
-        var path = Path()
-        var tokens: [String] = []
-        var number = ""
-        func flush() { if !number.isEmpty { tokens.append(number); number = "" } }
-        for char in data {
-            if char.isLetter {
-                flush(); tokens.append(String(char))
-            } else if char == "," || char == " " || char == "\n" {
-                flush()
-            } else if char == "-", !number.isEmpty, !number.hasSuffix("e") {
-                flush(); number = "-"
-            } else {
-                number.append(char)
-            }
-        }
-        flush()
-
-        var index = 0
-        var command = "M"
-        var current = CGPoint.zero
-        func next() -> CGFloat {
-            defer { index += 1 }
-            return index < tokens.count ? CGFloat(Double(tokens[index]) ?? 0) : 0
-        }
-        while index < tokens.count {
-            if let first = tokens[index].first, first.isLetter {
-                command = tokens[index]
-                index += 1
-                if command == "Z" || command == "z" { path.closeSubpath(); continue }
-            }
-            switch command {
-            case "M":
-                current = CGPoint(x: next(), y: next()); path.move(to: current); command = "L"
-            case "L":
-                current = CGPoint(x: next(), y: next()); path.addLine(to: current)
-            case "H":
-                current = CGPoint(x: next(), y: current.y); path.addLine(to: current)
-            case "V":
-                current = CGPoint(x: current.x, y: next()); path.addLine(to: current)
-            case "C":
-                let c1 = CGPoint(x: next(), y: next()), c2 = CGPoint(x: next(), y: next())
-                current = CGPoint(x: next(), y: next())
-                path.addCurve(to: current, control1: c1, control2: c2)
-            default:
-                index += 1
-            }
-        }
-        return path
-    }
-}
-
 // MARK: Artwork colours
 
 /// The colours a page and the player take from the artwork (ArtworkPalette.kt):
