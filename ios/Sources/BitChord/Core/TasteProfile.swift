@@ -158,6 +158,8 @@ struct TasteState: Codable, Equatable {
     var lastPlayed: [String: Double] = [:]
     /// Never recommended again: artist key → the name as it was shown.
     var blockedArtists: [String: String] = [:]
+    /// Whether the profile was started from the stars and Replay (once).
+    var seeded: Bool? = nil
 
     var isEmpty: Bool { songs.isEmpty && artists.isEmpty && blockedArtists.isEmpty }
 }
@@ -227,13 +229,20 @@ final class TasteProfile: @unchecked Sendable {
     func record(_ signal: TasteSignal, song: Song, genres: [String] = [], context: ListeningContext? = nil,
                 now: Date = Date()) {
         let t = now.timeIntervalSince1970
-        let w = signal.weight
         lock.lock()
+        apply(signal.weight, song: song, genres: genres, context: signal.isListening ? context : nil, at: t)
+        if signal.isListening { state.lastPlayed[song.videoId] = t }
+        trim(now: t)
+        lock.unlock()
+        scheduleWrite()
+    }
+
+    /// One signal's weight spread over the track, its artists, album and genres. Under the lock.
+    private func apply(_ w: Double, song: Song, genres: [String], context: ListeningContext?, at t: Double) {
         state.songs[song.videoId, default: Affinity()].add(w, at: t, halfLife: TasteDecay.song)
-        let artists = Self.artistKeys(song)
-        for artist in artists {
+        for artist in Self.artistKeys(song) {
             state.artists[artist, default: Affinity()].add(w * 0.6, at: t, halfLife: TasteDecay.artist)
-            if let context, signal.isListening {
+            if let context {
                 state.contextArtists["\(context.key)#\(artist)", default: Affinity()]
                     .add(w * 0.5, at: t, halfLife: TasteDecay.context)
             }
@@ -244,10 +253,36 @@ final class TasteProfile: @unchecked Sendable {
         for genre in genres.prefix(2) {
             state.genres[genre.lowercased(), default: Affinity()].add(w * 0.3, at: t, halfLife: TasteDecay.genre)
         }
-        if signal.isListening { state.lastPlayed[song.videoId] = t }
+    }
+
+    /// Weight of a track Replay counted `plays` times: a play is a listen,
+    /// up to about the weight of a star and a half.
+    static func seedWeight(plays: Int) -> Double { min(Double(max(plays, 0)), 10) * 0.45 }
+
+    /// The first time the option is on, the profile starts from what the app
+    /// already knows: the starred tracks and Replay's most played. Not again,
+    /// not even after a reset. Whether it ran.
+    @discardableResult
+    func seedIfNeeded(liked: [Song], played: [(song: Song, plays: Int)],
+                      genres: (String) -> [String] = { ArtistFacts.shared.genres(for: $0) },
+                      now: Date = Date()) -> Bool {
+        if snapshot().seeded == true { return false }
+        let t = now.timeIntervalSince1970
+        let likedGenres = liked.prefix(300).map { ($0, genres($0.artist)) }
+        let playedGenres = played.prefix(200).map { ($0.song, $0.plays, genres($0.song.artist)) }
+        lock.lock()
+        guard state.seeded != true else { lock.unlock(); return false }
+        for (song, names) in likedGenres {
+            apply(TasteSignal.liked.weight, song: song, genres: names, context: nil, at: t)
+        }
+        for (song, plays, names) in playedGenres where plays > 0 {
+            apply(Self.seedWeight(plays: plays), song: song, genres: names, context: nil, at: t)
+        }
+        state.seeded = true
         trim(now: t)
         lock.unlock()
         scheduleWrite()
+        return true
     }
 
     /// The station YouTube Music offered, in the listener's order, with the
@@ -264,6 +299,12 @@ final class TasteProfile: @unchecked Sendable {
         for item in ranked { reasons[item.song.videoId] = item.reason }
         lock.unlock()
         return ranked.map(\.song)
+    }
+
+    func noteReason(_ reason: String, for videoId: String) {
+        lock.lock()
+        reasons[videoId] = reason
+        lock.unlock()
     }
 
     /// Why the station offered this track, if it did.
@@ -301,7 +342,8 @@ final class TasteProfile: @unchecked Sendable {
     /// "Réinitialiser le profil": everything learned goes, the blocked artists with it.
     func reset() {
         lock.lock()
-        state = TasteState()
+        // From zero, as the dialog says: not started again from the stars.
+        state = TasteState(seeded: true)
         reasons = [:]
         lock.unlock()
         scheduleWrite()
@@ -446,6 +488,44 @@ struct TasteRanker {
             reason = "Suggéré par la radio YouTube Music"
         }
         return Scored(song: song, score: total, reason: reason)
+    }
+
+    /// Below this a track is not a favourite.
+    static let favouriteFloor: Double = 2
+
+    /// The listener's favourites from `pool` that sit well next to `station`:
+    /// by an artist the station plays, or of a genre it plays, or by an artist
+    /// they listen to at this moment. Never one heard in the last three days,
+    /// already queued, turned down or set aside this session. Best first.
+    func favourites(_ pool: [Song], near station: [Song], excluding: [Song]) -> [Song] {
+        let stationArtists = Set(station.flatMap(TasteProfile.artistKeys))
+        let stationGenres = Set(station.flatMap { genres($0.artist).map { $0.lowercased() } })
+        var seen = Set<String>()
+        var scored: [(Song, Double)] = []
+        for song in pool where seen.insert(song.videoId).inserted {
+            guard !isFiltered(song), !excluding.contains(where: { QueueBuilder.isSameRecording($0, song) }) else { continue }
+            if let heard = state.lastPlayed[song.videoId], now - heard < Self.recentWindow { continue }
+            let keys = TasteProfile.artistKeys(song)
+            if keys.contains(where: avoidArtists.contains) { continue }
+            let value = state.songs[song.videoId]?.value(at: now, halfLife: TasteDecay.song) ?? 0
+            guard value >= Self.favouriteFloor else { continue }
+            var fit = 0.0
+            if keys.contains(where: stationArtists.contains) { fit += 2 }
+            if !stationGenres.isDisjoint(with: genres(song.artist).map { $0.lowercased() }) { fit += 1 }
+            if let context {
+                let moment = keys.compactMap { state.contextArtists["\(context.key)#\($0)"]?.value(at: now, halfLife: TasteDecay.context) }.max() ?? 0
+                if moment > 1 { fit += 1 }
+            }
+            guard fit > 0 else { continue }
+            scored.append((song, fit * 2 + soft(value, 4)))
+        }
+        return scored.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// How many station tracks between two favourites: more the more familiar
+    /// the slider, none near the discovery end.
+    static func favouriteInterval(discovery: Double) -> Int? {
+        discovery >= 0.9 ? nil : 4 + Int((discovery * 8).rounded())
     }
 
     /// The station in the listener's order: rejected tracks out, then a greedy

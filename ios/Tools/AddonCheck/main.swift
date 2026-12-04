@@ -797,6 +797,39 @@ check(contextProfile.snapshot().contextArtists["night|week|headphones#hated band
 contextProfile.reset()
 check(contextProfile.snapshot().isEmpty, "taste: the profile resets")
 
+// Taste profile: started from the stars and Replay, favourites slipped in
+let seedProfile = TasteProfile(file: nil)
+let starred = Song(videoId: "star1", title: "Starred", artist: "Fav Artist", durationText: "3:00")
+let mostPlayed = Song(videoId: "top1", title: "Most Played", artist: "Fav Artist", durationText: "3:00")
+check(seedProfile.seedIfNeeded(liked: [starred], played: [(song: mostPlayed, plays: 12)], genres: { _ in [] }, now: tasteNow),
+      "taste seed: runs the first time")
+let seeded = seedProfile.snapshot()
+check(seeded.seeded == true && seeded.songs["star1"]?.score == 3 && abs((seeded.songs["top1"]?.score ?? 0) - 4.5) < 0.001
+      && seeded.lastPlayed.isEmpty, "taste seed: stars and plays weigh in, nothing counts as just heard")
+check(!seedProfile.seedIfNeeded(liked: [starred], played: [], genres: { _ in [] }, now: tasteNow),
+      "taste seed: never twice")
+seedProfile.reset()
+check(seedProfile.snapshot().seeded == true && seedProfile.snapshot().songs.isEmpty
+      && !seedProfile.seedIfNeeded(liked: [starred], played: [], genres: { _ in [] }, now: tasteNow),
+      "taste seed: a reset starts from zero, not from the stars again")
+
+let favProfile = TasteProfile(file: nil)
+favProfile.seedIfNeeded(liked: [starred], played: [(song: mostPlayed, plays: 12)], genres: { _ in [] }, now: tasteNow)
+let favRanker = TasteRanker(state: favProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let favStation = [Song(videoId: "r1", title: "Radio Track", artist: "Fav Artist", durationText: "3:00")]
+let favPicks = favRanker.favourites([starred, mostPlayed, lovedSong], near: favStation, excluding: [])
+check(favPicks.map(\.videoId) == ["top1", "star1"], "taste favourites: by the station's artists, best loved first")
+check(favRanker.favourites([starred], near: [station[0]], excluding: []).isEmpty,
+      "taste favourites: none that does not fit what is playing")
+check(favRanker.favourites([starred, mostPlayed], near: favStation, excluding: [mostPlayed]).map(\.videoId) == ["star1"],
+      "taste favourites: never one already queued")
+favProfile.record(.completed, song: starred, now: tasteNow.addingTimeInterval(-3600))
+let favAfter = TasteRanker(state: favProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+check(!favAfter.favourites([starred], near: favStation, excluding: []).contains { $0.videoId == "star1" },
+      "taste favourites: not one heard an hour ago")
+check(TasteRanker.favouriteInterval(discovery: 0) == 4 && TasteRanker.favouriteInterval(discovery: 0.3) == 6
+      && TasteRanker.favouriteInterval(discovery: 0.95) == nil, "taste favourites: the slider sets how often")
+
 // Lock screen motion artwork: an HLS clip into one file
 let hlsBase = URL(string: "https://example.com/clip/master.m3u8")!
 let hlsMaster = """

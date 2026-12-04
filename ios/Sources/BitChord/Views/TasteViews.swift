@@ -213,6 +213,8 @@ struct RecommendationsPage: View {
             }
         }
         .navigationTitle("Recommandations")
+        // Turned on: the profile starts from the stars and Replay.
+        .onChange(of: enabled) { _, on in if on { PlayerModel.shared.seedTasteIfNeeded() } }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { state = TasteProfile.shared.snapshot() }
         .confirmationDialog("Réinitialiser le profil ?", isPresented: $confirmReset, titleVisibility: .visible) {

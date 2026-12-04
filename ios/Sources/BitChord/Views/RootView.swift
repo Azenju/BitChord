@@ -68,7 +68,7 @@ struct RootView: View {
     static let tabs: [NavTab] = [
         NavTab(id: .home, label: "Accueil", systemImage: "house.fill"),
         NavTab(id: .explore, label: "Explorer", systemImage: "square.grid.2x2.fill"),
-        NavTab(id: .radio, label: "Radio", systemImage: "dot.radiowaves.left.and.right"),
+        // No Radio tab on iOS (Julien, 2026-12-04): a station starts from any track's menu.
         NavTab(id: .library, label: "Bibliothèque", systemImage: "square.stack.fill"),
         NavTab(id: .search, label: "Rechercher", systemImage: "magnifyingglass"),
     ]
@@ -109,7 +109,6 @@ struct RootView: View {
         })) {
             Tab("Accueil", systemImage: "house.fill", value: TabID.home) { stack(.home) }
             Tab("Explorer", systemImage: "square.grid.2x2.fill", value: TabID.explore) { stack(.explore) }
-            Tab("Radio", systemImage: "dot.radiowaves.left.and.right", value: TabID.radio) { stack(.radio) }
             Tab("Bibliothèque", systemImage: "square.stack.fill", value: TabID.library) { stack(.library) }
             Tab("Rechercher", systemImage: "magnifyingglass", value: TabID.search, role: .search) { stack(.search) }
         }

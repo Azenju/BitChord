@@ -130,6 +130,7 @@ final class PlayerModel: ObservableObject {
         }
         observePlayer()
         observeVolume()
+        Task { @MainActor [weak self] in self?.seedTasteIfNeeded() }
         // Headphones in or out: normalisation may be off on the phone's speaker.
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
@@ -209,15 +210,16 @@ final class PlayerModel: ObservableObject {
             }
             self.resetAutoplay()
             self.playingFrom = source ?? song.title
+            let station = self.withFavourites(related)
             if let current = self.current, current.videoId == song.videoId {
                 // The song keeps playing where it is; only what follows changes.
-                self.queue = [current] + related
+                self.queue = [current] + station
                 self.index = 0
-                self.autoplayIds = Set(related.map(\.videoId))
+                self.autoplayIds = Set(station.map(\.videoId))
             } else {
-                self.queue = [song] + related
+                self.queue = [song] + station
                 self.index = 0
-                self.autoplayIds = Set(related.map(\.videoId))
+                self.autoplayIds = Set(station.map(\.videoId))
                 self.loadCurrent()
             }
             self.localIntent()
@@ -928,6 +930,29 @@ final class PlayerModel: ObservableObject {
     private var moodAvoid: Set<String> = []
     private var volumeObservation: NSKeyValueObservation?
     private var lastVolume: Float = 0
+    /// The last track heard through this session: the station starts again
+    /// from it when the mood changes, not from the track being skipped.
+    private var lastCompleted: Song?
+    /// Set by a mood change, for the next AutoPlay batch.
+    private var moodSeed: Song?
+    /// Station tracks queued since the last favourite slipped in.
+    private var sinceFavourite = 0
+    /// Replay's most played, for the favourites (read with the seeding).
+    private var replayTop: [Song] = []
+
+    /// Starts the profile from the stars and Replay, once, and keeps Replay's
+    /// most played at hand for the favourites.
+    func seedTasteIfNeeded() {
+        guard TasteSettings.enabled else { return }
+        let liked = LibraryStore.shared.liked
+        Task { [weak self] in
+            let played = await Task.detached(priority: .utility) {
+                ListeningStats.shared.summary(.allTime).songs.prefix(200).map { (song: $0.song, plays: $0.plays) }
+            }.value
+            TasteProfile.shared.seedIfNeeded(liked: liked, played: played)
+            self?.replayTop = played.prefix(120).map(\.song)
+        }
+    }
 
     /// Learning stays off in a party: what plays there is not only the listener's.
     private var learning: Bool { TasteSettings.enabled && !ListenTogether.shared.inParty }
@@ -990,7 +1015,9 @@ final class PlayerModel: ObservableObject {
         if let signal { learnTaste(signal, finished.song) }
         switch signal {
         case .skippedEarly?, .skippedLate?: skipStreak.append(finished.song)
-        case .completed?: skipStreak = []
+        case .completed?:
+            skipStreak = []
+            lastCompleted = finished.song
         default: break
         }
         if skipStreak.count >= 3 { changeMood() }
@@ -1011,12 +1038,61 @@ final class PlayerModel: ObservableObject {
         autoplayTask?.cancel()
         autoplayTask = nil
         autoplaySeed = nil
+        // From the last track heard through, not from one of those skipped.
+        if let lastCompleted, !skipped.contains(where: { QueueBuilder.isSameRecording($0, lastCompleted) }) {
+            moodSeed = lastCompleted
+        }
         Navigator.shared.show("On change d'ambiance")
     }
 
     private func resetMood() {
         skipStreak = []
         moodAvoid = []
+        moodSeed = nil
+        sinceFavourite = 0
+    }
+
+    /// One of the listener's favourites that fits next to `station`, if the
+    /// slider asks for one now.
+    private func favourites(near station: [Song]) -> [Song] {
+        guard learning else { return [] }
+        let ranker = TasteRanker(state: TasteProfile.shared.snapshot(), now: Date().timeIntervalSince1970,
+                                 context: listeningContext, discovery: TasteSettings.discovery,
+                                 avoidArtists: moodAvoid, genres: { ArtistFacts.shared.genres(for: $0) })
+        return ranker.favourites(LibraryStore.shared.liked + replayTop, near: station + [current].compactMap { $0 },
+                                 excluding: queue + sessionSongHistory)
+    }
+
+    private static let favouriteReason = "Un de vos favoris, proche de ce qui passe"
+
+    /// A first batch with a favourite every few tracks (the explicit station).
+    private func withFavourites(_ batch: [Song]) -> [Song] {
+        guard let interval = TasteRanker.favouriteInterval(discovery: TasteSettings.discovery), learning,
+              batch.count >= interval else { return batch }
+        var picks = favourites(near: batch).filter { pick in !batch.contains { QueueBuilder.isSameRecording($0, pick) } }
+        guard !picks.isEmpty else { return batch }
+        var out: [Song] = []
+        for (i, song) in batch.enumerated() {
+            out.append(song)
+            if (i + 1) % interval == 0, !picks.isEmpty {
+                let pick = picks.removeFirst()
+                TasteProfile.shared.noteReason(Self.favouriteReason, for: pick.videoId)
+                out.append(pick)
+            }
+        }
+        return out
+    }
+
+    /// AutoPlay's top-ups, a track or two at a time: a favourite once enough
+    /// station tracks have gone by.
+    private func favouriteForTopUp(after fresh: [Song]) -> Song? {
+        guard let interval = TasteRanker.favouriteInterval(discovery: TasteSettings.discovery), learning,
+              !fresh.isEmpty else { return nil }
+        sinceFavourite += fresh.count
+        guard sinceFavourite >= interval, let pick = favourites(near: fresh).first else { return nil }
+        sinceFavourite = 0
+        TasteProfile.shared.noteReason(Self.favouriteReason, for: pick.videoId)
+        return pick
     }
 
     private func noteReplay() {
@@ -1116,11 +1192,13 @@ final class PlayerModel: ObservableObject {
                 guard let model = self, model.autoplayStillFor(current) else { return }
                 let existing = model.queue + (model.dontRepeatSuggestions ? model.sessionSongHistory : [])
                 let at = model.index - seedBack
-                let seedSong = seedBack == 0 || at < 0 ? current : model.queue[at]
+                let seedSong = model.moodSeed ?? (seedBack == 0 || at < 0 ? current : model.queue[at])
                 let resolved = (try? await Self.loadAutoplayTracks(existing: existing, seedSong: seedSong, limit: remaining,
                                                                    musicOnly: model.musicOnlyActive,
                                                                    taste: model.tasteRequest(seed: seedSong))) ?? []
                 guard !Task.isCancelled, let latest = self, latest.autoplayStillFor(current) else { return }
+                // The mood's new seed is used once; after it, the usual seeds.
+                latest.moodSeed = nil
                 if !resolved.isEmpty {
                     // The queue may have changed while the request was out.
                     let room = Self.maxQueuedAutoplay - latest.queuedAutoplay
@@ -1129,6 +1207,10 @@ final class PlayerModel: ObservableObject {
                         .prefix(max(room, 0))
                     latest.queue.append(contentsOf: fresh)
                     latest.autoplayIds.formUnion(fresh.map(\.videoId))
+                    if let favourite = latest.favouriteForTopUp(after: Array(fresh)) {
+                        latest.queue.append(favourite)
+                        latest.autoplayIds.insert(favourite.videoId)
+                    }
                     if !fresh.isEmpty { PartySync.shared.onQueueGrew() }
                     if latest.dontRepeatSuggestions { latest.sessionSongHistory += resolved }
                     return
