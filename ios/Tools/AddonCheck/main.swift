@@ -381,13 +381,15 @@ let creditsPage = SongInfoRepository.parseCreditsPage(json(#"{"x":[{"dismissable
 check(creditsPage.map(\.role) == ["Interprètes", "Auteurs"] && creditsPage.last?.names.count == 2, "song info: the credits page")
 
 // Music video renditions and the audio ceiling
-let videoResponse = json(#"{"playabilityStatus":{"status":"OK"},"playerConfig":{"audioConfig":{"loudnessDb":4.5}},"streamingData":{"adaptiveFormats":[
+let videoResponse = json(#"""
+{"playabilityStatus":{"status":"OK"},"playerConfig":{"audioConfig":{"loudnessDb":4.5}},"streamingData":{"adaptiveFormats":[
  {"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\"","width":1920,"height":1080,"bitrate":4000000,"url":"https://v/1080"},
  {"itag":248,"mimeType":"video/webm; codecs=\"vp9\"","width":1920,"height":1080,"bitrate":3000000,"url":"https://v/vp9"},
  {"itag":134,"mimeType":"video/mp4; codecs=\"avc1.4d401e\"","width":640,"height":360,"bitrate":600000,"url":"https://v/360"},
  {"itag":136,"mimeType":"video/mp4; codecs=\"avc1.4d401f\"","width":1280,"height":720,"bitrate":1500000,"url":"https://v/720"},
  {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":130000,"url":"https://a/140"},
- {"itag":139,"mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":49000,"url":"https://a/139"}]}}"#)
+ {"itag":139,"mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":49000,"url":"https://a/139"}]}}
+"""#)
 let renditions = StreamResolver.videoRenditions(from: videoResponse, client: .ios)
 check(renditions.map(\.height) == [360, 720, 1080], "video: H.264 heights, lowest first, no VP9: \(renditions.map(\.height))")
 check(StreamResolver.pick(renditions, maxHeight: 480)?.height == 360 && StreamResolver.pick(renditions, maxHeight: 144)?.height == 360,
@@ -396,6 +398,50 @@ let medium = StreamResolver.stream(from: videoResponse, client: .ios)
 let low = StreamResolver.stream(from: videoResponse, client: .ios, maxKbps: 64)
 check(medium?.url.absoluteString == "https://a/140" && low?.url.absoluteString == "https://a/139" && medium?.loudnessDb == 4.5,
       "quality: Medium takes 128 kbps, Low the 48 kbps rung, loudness read: \(String(describing: low?.url))")
+
+// Listening stats and the recorder
+let statsDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("listen-\(UUID().uuidString)")
+let stats = ListeningStats(directory: statsDir)
+var utc = Calendar(identifier: .gregorian)
+utc.timeZone = TimeZone(identifier: "UTC")!
+stats.calendar = utc
+let recorder = ListeningRecorder(stats: stats)
+let day1 = Date(timeIntervalSince1970: 1_780_000_000) // a Thursday
+let trackA = Song(videoId: "aaaaaaaaaaa", title: "A", artist: "Artiste, Invité", album: "Disque", durationText: "1:00", albumId: "MPREa")
+let trackB = Song(videoId: "bbbbbbbbbbb", title: "B", artist: "Autre", durationText: "4:00")
+for second in stride(from: 0, through: 40, by: 2) { recorder.onSample(trackA, durationMs: 60_000, now: day1.addingTimeInterval(Double(second))) }
+recorder.onStopped()
+// An hour paused is not an hour of listening.
+recorder.onSample(trackB, durationMs: 240_000, now: day1.addingTimeInterval(100))
+recorder.onSample(trackB, durationMs: 240_000, now: day1.addingTimeInterval(3_700))
+recorder.onStopped()
+let lifetime = stats.summary(.allTime, today: day1)
+check(lifetime.songs.first?.song.videoId == "aaaaaaaaaaa" && lifetime.songs.first?.ms == 40_000 && lifetime.songs.first?.plays == 1,
+      "stats: 40 s of A, one play at the 30 s floor: \(String(describing: lifetime.songs.first))")
+check(lifetime.songs.last?.ms == 5_000 && lifetime.songs.last?.plays == 0, "stats: a gap is capped at 5 s and is no play")
+check(lifetime.artists.first?.title == "Artiste" && lifetime.albums.first?.browseId == "MPREa" && lifetime.distinctArtists == 2,
+      "stats: the lead artist and the album are charted: \(lifetime.artists.map(\.title))")
+check(lifetime.totalMs == 45_000 && lifetime.busiestDay != nil && stats.memberSince() != nil, "stats: totals, biggest day, member since")
+let nextYear = stats.summary(.thisWeek, today: day1.addingTimeInterval(400 * 86_400))
+check(nextYear.isEmpty, "stats: another week has nothing")
+let reopened = ListeningStats(directory: statsDir)
+check(reopened.summary(.allTime, today: day1).totalMs == 45_000, "stats: what was flushed reads back from disk")
+// Backup: settings and history out and back
+let suite = UserDefaults(suiteName: "backup-check-\(UUID().uuidString)")!
+suite.set(true, forKey: "content.hideRecents")
+suite.set(480, forKey: "video.height")
+suite.set("low", forKey: "audio.qualityWifi")
+suite.set("x", forKey: "unrelated.key")
+let exported = Backup.export(defaults: suite, stats: stats)
+let restoreSuite = UserDefaults(suiteName: "backup-restore-\(UUID().uuidString)")!
+let restoreStats = ListeningStats(directory: statsDir.appendingPathComponent("restore"))
+let restored = try? Backup.restore(exported, defaults: restoreSuite, stats: restoreStats)
+check(restored?.settings == 3 && restoreSuite.bool(forKey: "content.hideRecents") && restoreSuite.integer(forKey: "video.height") == 480
+      && restoreSuite.string(forKey: "audio.qualityWifi") == "low" && restoreSuite.object(forKey: "unrelated.key") == nil,
+      "backup: this app's settings travel, typed: \(String(describing: restored))")
+check(restoreStats.summary(.allTime, today: day1).totalMs == 45_000, "backup: the history travels")
+check((try? Backup.restore(Data(#"{"app":"Autre","version":1}"#.utf8))) == nil, "backup: another app's file is refused")
+try? FileManager.default.removeItem(at: statsDir)
 
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

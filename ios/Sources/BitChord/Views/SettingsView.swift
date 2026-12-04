@@ -1,10 +1,11 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The settings' pages (SettingsCategory in SettingsSheet.kt), in Android's
 /// order. Downloads, local music, performance and language have nothing to
 /// set on iOS and are left out.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case playback, content, appearance, storage, miscellaneous
+    case playback, content, appearance, storage, yourData, miscellaneous
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .content: return "Préférences de contenu"
         case .appearance: return "Apparence"
         case .storage: return "Stockage"
+        case .yourData: return "Sauvegarde et restauration"
         case .miscellaneous: return "Divers"
         }
     }
@@ -24,6 +26,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .content: return "play.rectangle"
         case .appearance: return "paintbrush"
         case .storage: return "internaldrive"
+        case .yourData: return "externaldrive.badge.timemachine"
         case .miscellaneous: return "ellipsis.circle"
         }
     }
@@ -34,6 +37,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .content: return [.hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
         case .appearance: return [.showTotalDuration, .animatedCover, .hideLyricsPreview, .lyricsSources]
         case .storage: return [.imageCache, .listeningHistory]
+        case .yourData: return [.replay, .exportData, .importData]
         case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .queueHistory,
                                      .hideSongStatus, .nerdStats]
         }
@@ -46,6 +50,7 @@ enum SettingsRowID: String, Identifiable {
     case hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
     case showTotalDuration, animatedCover, hideLyricsPreview, lyricsSources
     case imageCache, listeningHistory
+    case replay, exportData, importData
     case playNextOnSwipe, dontRepeat, hideVolumeBar, queueHistory, hideSongStatus, nerdStats
 
     var id: String { rawValue }
@@ -65,6 +70,9 @@ enum SettingsRowID: String, Identifiable {
         case .lyricsSources: return ["Sources des paroles", "paroles", "lrclib", "traduction", "lyrics"]
         case .imageCache: return ["Vider le cache des images", "cache", "pochette", "espace"]
         case .listeningHistory: return ["Effacer l'historique d'écoute", "historique", "écoute"]
+        case .replay: return ["Replay", "statistiques", "historique", "wrapped", "récap"]
+        case .exportData: return ["Exporter les données", "sauvegarde", "backup"]
+        case .importData: return ["Importer des données", "sauvegarde", "restaurer", "backup"]
         case .playNextOnSwipe: return ["Lire ensuite en glissant", "glisser", "file", "swipe"]
         case .dontRepeat: return ["Ne pas répéter les chansons dans la session actuelle", "radio", "suggestions"]
         case .hideVolumeBar: return ["Masquer la barre de volume", "volume", "lecteur"]
@@ -290,6 +298,9 @@ struct SettingsRowView: View {
     @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
     @State private var cacheBytes = URLCache.shared.currentDiskUsage
     @State private var historyCleared = false
+    @State private var importing = false
+    @State private var dataStatus: String?
+    @State private var exportURL: URL?
 
     var body: some View {
         switch row {
@@ -356,6 +367,47 @@ struct SettingsRowView: View {
                 SettingsLabel(icon: "clock.arrow.circlepath", title: "Effacer l'historique d'écoute",
                               value: historyCleared ? "Effacé" : nil)
             }
+        case .replay:
+            NavigationLink {
+                ReplayView()
+            } label: {
+                SettingsLabel(icon: "chart.bar.xaxis", title: "Replay",
+                              subtitle: "Vos meilleures chansons, artistes et albums")
+            }
+        case .exportData:
+            Group {
+                if let exportURL {
+                    ShareLink(item: exportURL) {
+                        SettingsLabel(icon: "square.and.arrow.up", title: "Exporter les données",
+                                      subtitle: "Paramètres et historique d'écoute, en un fichier JSON")
+                    }
+                } else {
+                    SettingsLabel(icon: "square.and.arrow.up", title: "Exporter les données",
+                                  subtitle: "Paramètres et historique d'écoute, en un fichier JSON")
+                }
+            }
+            .foregroundStyle(.primary)
+            .task { exportURL = await Self.writeExport() }
+        case .importData:
+            Button { importing = true } label: {
+                SettingsLabel(icon: "square.and.arrow.down", title: "Importer des données",
+                              subtitle: dataStatus ?? "Remplace les paramètres et l'historique sur cet appareil")
+            }
+            .foregroundStyle(.primary)
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let data = try Data(contentsOf: url)
+                    let restored = try Backup.restore(data)
+                    dataStatus = "Importé : \(restored.settings) réglages, \(restored.months) mois d'écoute"
+                    LyricsSettings.shared.reload()
+                    CanvasSettings.shared.reload()
+                } catch {
+                    dataStatus = "Import impossible : \(error.localizedDescription)"
+                }
+            }
         case .playNextOnSwipe:
             SettingsToggle(icon: "text.line.first.and.arrowtriangle.forward", title: "Lire ensuite en glissant",
                            subtitle: swipeToPlayNext ? "Glisser une chanson la fait jouer ensuite"
@@ -379,6 +431,24 @@ struct SettingsRowView: View {
         case .nerdStats:
             SettingsToggle(icon: "chart.bar.doc.horizontal", title: "Afficher les statistiques techniques",
                            subtitle: "Codec, débit et fréquence d'échantillonnage sur le lecteur", isOn: $showNerdStats)
+        }
+    }
+}
+
+extension SettingsRowView {
+    /// The backup, written where the share sheet can hand it on.
+    static func writeExport() async -> URL? {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let data = await Task.detached { Backup.export(versionName: version) }.value
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BitChord-sauvegarde-\(formatter.string(from: Date())).json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
         }
     }
 }

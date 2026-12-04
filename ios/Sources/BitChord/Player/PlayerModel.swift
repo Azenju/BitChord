@@ -53,6 +53,7 @@ final class PlayerModel: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
+    private var lastListenSample = Date.distantPast
     private var loadTask: Task<Void, Never>?
     /// The AutoPlay top-up in flight, and the track it was seeded for.
     private var autoplayTask: Task<Void, Never>?
@@ -745,6 +746,12 @@ final class PlayerModel: ObservableObject {
 
     private func tick(_ time: CMTime) {
         guard player.currentItem != nil else { return }
+        // Replay's listening: a sample a second while sound comes out.
+        if player.timeControlStatus == .playing, let song = current,
+           Date().timeIntervalSince(lastListenSample) >= 1 {
+            lastListenSample = Date()
+            ListeningRecorder.shared.onSample(song, durationMs: Int64(max(duration, 0) * 1000))
+        }
         let seconds = time.seconds
         if seconds.isFinite { position = seconds }
         if let itemDuration = player.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0,
@@ -755,6 +762,7 @@ final class PlayerModel: ObservableObject {
     }
 
     private func timeControlChanged(_ status: AVPlayer.TimeControlStatus) {
+        if status == .paused { ListeningRecorder.shared.onStopped() }
         isPlaying = status != .paused
         isLoading = status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && errorMessage == nil && current != nil)
         updateNowPlayingInfo()

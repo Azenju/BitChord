@@ -13,6 +13,7 @@ struct LibraryView: View {
     @State private var state: LoadState = .idle
     @State private var naming = false
     @State private var newName = ""
+    @State private var replayPage: ReplayStoryPage?
 
     private enum LoadState { case idle, loading, failed, loaded }
 
@@ -44,6 +45,8 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // The way in to Replay, at the Library's head.
+                LibraryReplayEntry(open: $replayPage)
                 linkList
                 if !account.isSignedIn {
                     playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
@@ -74,6 +77,7 @@ struct LibraryView: View {
             }
             .padding(.bottom, 16)
         }
+        .navigationDestination(item: $replayPage) { ReplayView(landing: $0) }
         .navigationTitle("Bibliothèque")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {

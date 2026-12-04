@@ -21,6 +21,12 @@ final class CanvasSettings: ObservableObject {
     /// Whether a clip may be looked up and played right now.
     var allowedNow: Bool { animatedCanvas && (!metered || canvasOverCellular) }
 
+    /// Read again after a backup was restored under it.
+    func reload() {
+        animatedCanvas = defaults.object(forKey: "canvas.animated") as? Bool ?? true
+        canvasOverCellular = defaults.object(forKey: "canvas.cellular") as? Bool ?? false
+    }
+
     private init() {
         animatedCanvas = defaults.object(forKey: "canvas.animated") as? Bool ?? true
         canvasOverCellular = defaults.object(forKey: "canvas.cellular") as? Bool ?? false

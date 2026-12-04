@@ -38,6 +38,18 @@ final class LyricsSettings: ObservableObject {
         translationLanguage = defaults.string(forKey: "lyrics.translationLanguage") ?? phone
     }
 
+    /// Read again after a backup was restored under it.
+    func reload() {
+        let savedOrder = (defaults.stringArray(forKey: "lyrics.order") ?? []).compactMap(LyricsSource.init(rawValue:))
+        order = LyricsSource.ordered(savedOrder)
+        disabled = Set((defaults.stringArray(forKey: "lyrics.disabled") ?? []).compactMap(LyricsSource.init(rawValue:)))
+        preferWordSync = defaults.object(forKey: "lyrics.preferWordSync") as? Bool ?? true
+        blurInactive = defaults.object(forKey: "lyrics.blur") as? Bool ?? true
+        showPreview = defaults.object(forKey: "lyrics.preview") as? Bool ?? true
+        autoTranslate = defaults.object(forKey: "lyrics.autoTranslate") as? Bool ?? false
+        translationLanguage = defaults.string(forKey: "lyrics.translationLanguage") ?? translationLanguage
+    }
+
     private func save() {
         defaults.set(order.map(\.rawValue), forKey: "lyrics.order")
         defaults.set(disabled.map(\.rawValue), forKey: "lyrics.disabled")
