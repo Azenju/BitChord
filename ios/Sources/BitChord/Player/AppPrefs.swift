@@ -34,6 +34,8 @@ enum AppPrefs {
     static let reduceDynamicBlur = "appearance.reduceDynamicBlur"
     /// iOS 26's own glass; off, the frosted material of earlier versions.
     static let liquidGlass = "appearance.liquidGlass"
+    /// iOS 26's own tab bar rather than BitChord's floating one: on until turned off.
+    static let nativeTabBar = "appearance.nativeTabBar"
     static let glassPerformance = "appearance.glassPerformance"
     static let progressiveBlur = "appearance.progressiveBlur"
     static let fullBleedDetailArtwork = "detail.fullBleedArtwork"

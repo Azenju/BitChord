@@ -13,7 +13,7 @@ struct RootView: View {
     }
 
     var body: some View {
-        content
+        root
             .overlay { NoticeOverlay() }
             // "Go to artist / album" from any menu: push it on the tab in front.
             .onChange(of: navigator.request) { _, route in
@@ -80,7 +80,46 @@ struct RootView: View {
     @AppStorage(AppPrefs.hideStatusBarInPlayer) private var hideStatusBarInPlayer = false
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
+    @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
     @AppStorage(OnboardingView.doneKey) private var onboarded = false
+
+    /// iOS 26's own tab bar, with its glass lens, unless "Barre d'onglets
+    /// d'iOS" is off; before iOS 26, and with it off, BitChord's floating bar.
+    @ViewBuilder private var root: some View {
+        if #available(iOS 26.0, *) {
+            if nativeTabBar {
+                nativeTabs
+            } else {
+                content
+            }
+        } else {
+            content
+        }
+    }
+
+    /// Apple Music's iOS 26 layout: the tabs in the system's Liquid Glass bar,
+    /// Search as its round button apart, what is playing in the accessory
+    /// above it, and the bar shrinking into one row as a page scrolls down.
+    @available(iOS 26.0, *)
+    private var nativeTabs: some View {
+        TabView(selection: Binding(get: { tab }, set: { picked in
+            // Tapping the tab in front again goes back to its first page.
+            if picked == tab { paths[tab] = NavigationPath() }
+            tab = picked
+        })) {
+            Tab("Accueil", systemImage: "house.fill", value: TabID.home) { stack(.home) }
+            Tab("Explorer", systemImage: "square.grid.2x2.fill", value: TabID.explore) { stack(.explore) }
+            Tab("Radio", systemImage: "dot.radiowaves.left.and.right", value: TabID.radio) { stack(.radio) }
+            Tab("Bibliothèque", systemImage: "square.stack.fill", value: TabID.library) { stack(.library) }
+            Tab("Rechercher", systemImage: "magnifyingglass", value: TabID.search, role: .search) { stack(.search) }
+        }
+        .tabViewBottomAccessory { NativeNowPlaying() }
+        .tabBarMinimizeBehavior(.onScrollDown)
+    }
+
+    private func stack(_ id: TabID) -> some View {
+        NavigationStack(path: path(id)) { page(id) }
+    }
 
     /// The pages under the floating bar (GlassNavBar.kt). The system tab bar
     /// is not used: the bar folds with the now playing controls into one row,
@@ -145,5 +184,24 @@ extension View {
     /// page for the bar is left by RootView.
     func miniPlayerInset() -> some View {
         collapsesTabBar()
+    }
+}
+
+/// What is playing, in the system tab bar's accessory: the floating bar's own
+/// row (GlassNowPlaying), drawn smaller once the bar has shrunk inline.
+@available(iOS 26.0, *)
+private struct NativeNowPlaying: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @EnvironmentObject private var player: PlayerModel
+
+    var body: some View {
+        if player.current != nil {
+            GlassNowPlaying(isInline: placement == .inline, contentColor: .primary)
+        } else {
+            Text(verbatim: "Pas de lecture en cours")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+        }
     }
 }

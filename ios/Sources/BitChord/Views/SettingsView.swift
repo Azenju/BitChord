@@ -38,7 +38,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .playback: return [.loudness, .loudnessSpeaker, .crossfade, .skipSilence, .spatialAudio, .equalizer]
         case .content: return [.preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
-        case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .glassPerformance,
+        case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .nativeTabBar, .glassPerformance,
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
                                   .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
                                   .lyricsSources, .translationLanguage]
@@ -56,7 +56,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker, crossfade, skipSilence, spatialAudio, equalizer
     case preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
-    case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, glassPerformance, progressiveBlur
+    case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, nativeTabBar, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
     case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
     case highPerformance, refreshRate
@@ -87,6 +87,7 @@ enum SettingsRowID: String, Identifiable {
         case .reduceAnimation: return ["Réduire les animations", "mouvement", "animation"]
         case .reduceDynamicBlur: return ["Réduire le flou dynamique", "flou", "performance", "verre"]
         case .liquidGlass: return ["Verre liquide", "verre", "flou", "liquid glass"]
+        case .nativeTabBar: return ["Barre d'onglets d'iOS", "barre", "onglets", "tab bar", "native", "loupe"]
         case .glassPerformance: return ["Meilleures performances du verre", "verre", "performance", "lag"]
         case .progressiveBlur: return ["Flou progressif", "flou", "barre d'état", "haut"]
         case .fullBleedArtwork: return ["Pochette plein écran", "pochette", "lecteur"]
@@ -347,6 +348,7 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
+    @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
     @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
     @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
     @AppStorage(AppPrefs.fullBleedArtwork) private var fullBleedArtwork = true
@@ -445,6 +447,12 @@ struct SettingsRowView: View {
             } else {
                 SettingsLabel(icon: "sparkles", title: "Verre liquide", subtitle: "Nécessite iOS 26")
                     .opacity(0.5)
+            }
+        case .nativeTabBar:
+            if #available(iOS 26.0, *) {
+                SettingsToggle(icon: "dock.rectangle", title: "Barre d'onglets d'iOS",
+                               subtitle: "La barre d'iOS 26 et sa loupe en verre liquide. Désactivée : la barre flottante de BitChord, comme sur Android",
+                               isOn: $nativeTabBar)
             }
         case .glassPerformance:
             // Each qualifies the glass, so only while it is on.
