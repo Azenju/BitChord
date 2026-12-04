@@ -631,5 +631,15 @@ check(Versions.official(versionCandidates, for: videoSong, wantAudio: true)?.vid
       "versions: the official song, never a cover or another artist's")
 check(Versions.queries(for: videoSong) == ["Song Artist", "Song"], "versions: queries")
 
+// Artist facts
+check(ArtistFacts.canonical("Hip-Hop") == "Hip-Hop" && ArtistFacts.canonical("rnb") == "R&B" && ArtistFacts.canonical("seen live") == nil
+      && ArtistFacts.canonical("  Indie Rock ") == "Indie Rock" && ArtistFacts.canonical("K-pop") == "K-Pop",
+      "facts: tags as genres")
+let topTags = #"{"toptags":{"tag":[{"name":"seen live"},{"name":"electronica"},{"name":"Electronic"},{"name":"french"},{"name":"house"},{"name":"disco"}]}}"#
+check(ArtistFacts.genres(fromTopTags: Data(topTags.utf8)) == ["Electronic", "House"], "facts: the first two genres, once each")
+let staleEntry = ArtistFacts.Stored(key: "a", genres: [], genresAt: 0, image: nil, browseId: "UC1", cardAt: 0)
+check(!ArtistFacts.wants(staleEntry, genres: false, now: Date()) && ArtistFacts.wants(staleEntry, genres: true, now: Date()),
+      "facts: only what is missing is asked")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

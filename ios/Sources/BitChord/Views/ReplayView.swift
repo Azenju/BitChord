@@ -13,6 +13,23 @@ final class ReplayModel: ObservableObject {
     @Published private(set) var summary: ReplaySummary?
     @Published private(set) var loading = true
     @Published private(set) var memberSince: String?
+    private var refresh: Task<Void, Never>?
+
+    init() {
+        // A picture or a genre that lands while the page is open is drawn on it.
+        ArtistFacts.shared.onChange = { [weak self] in
+            Task { @MainActor in self?.reloadSoon() }
+        }
+    }
+
+    private func reloadSoon() {
+        refresh?.cancel()
+        refresh = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.load()
+        }
+    }
 
     func load() async {
         // Only the first read shows a spinner; another period keeps the last charts up.
@@ -406,6 +423,13 @@ struct ReplayView: View {
                   rows: summary.albums.prefix(Self.chartLength).map { ChartRow($0) }) { index in
                 let album = summary.albums[index]
                 if let id = album.browseId { Navigator.shared.open(BrowseRoute(browseId: id, title: album.title)) }
+            }
+            if !summary.genres.isEmpty {
+                chart(id: "genres", title: "Meilleurs genres",
+                      rows: summary.genres.prefix(Self.chartLength).map { ChartRow($0) }) { _ in }
+            } else if ArtistFacts.genresAvailable {
+                note("Les genres apparaîtront à mesure que votre historique d'écoute grandit")
+                    .padding(.horizontal, Theme.gutter + 4)
             }
             habits(summary)
             ReplayShareButton(summary: summary, holder: holder, memberSince: model.memberSince)

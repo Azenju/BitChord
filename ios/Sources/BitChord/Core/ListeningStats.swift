@@ -138,6 +138,8 @@ struct ReplaySummary: Equatable {
     var distinctAlbums: Int
     /// The earliest month with anything in it, `yyyy-MM`.
     var since: String?
+    /// Derived from the artists' genres (ArtistFacts); empty until they are known.
+    var genres: [RankedEntry] = []
 
     /// One track is enough: a small Replay is a small Replay, and it grows.
     var isEmpty: Bool { songs.isEmpty }
@@ -231,6 +233,7 @@ final class ListeningStats {
             artist.days[day, default: DayStats()].ms += playedMs
             artist.days[day, default: DayStats()].plays += plays
             bucket.artists[key] = artist
+            ArtistFacts.shared.noticed(name)
         }
         if let name = song.album?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             let key = Self.albumKey(song.albumId, name, song.artist)
@@ -347,7 +350,45 @@ final class ListeningStats {
             guard let range else { return true }
             return month + "-31" >= range.0 && month + "-01" <= range.1
         }
-        return Self.merge(wanted.compactMap(read), period: period, range: range)
+        return Self.enrich(Self.merge(wanted.compactMap(read), period: period, range: range), facts: .shared)
+    }
+
+    /// How many of the top artists are looked up when the page opens.
+    static let artistsToResolve = 50
+
+    /// The artists' own pictures and pages, and the genres they vote for
+    /// with their listening (an artist with no genre yet doesn't vote).
+    static func enrich(_ summary: ReplaySummary, facts: ArtistFacts) -> ReplaySummary {
+        var out = summary
+        out.artists = summary.artists.map { artist in
+            var artist = artist
+            artist.artworkURL = facts.image(for: artist.title) ?? artist.artworkURL
+            artist.browseId = artist.browseId ?? facts.browseId(for: artist.title)
+            return artist
+        }
+        var ms: [String: Int64] = [:]
+        var plays: [String: Int] = [:]
+        var art: [String: URL] = [:]
+        var order: [String] = []
+        for artist in out.artists {
+            for genre in facts.genres(for: artist.title) {
+                if ms[genre] == nil { order.append(genre) }
+                ms[genre, default: 0] += artist.ms
+                plays[genre, default: 0] += artist.plays
+                if art[genre] == nil, let url = artist.artworkURL { art[genre] = url }
+            }
+        }
+        out.genres = order.map { RankedEntry(title: $0, subtitle: nil, artworkURL: art[$0], browseId: nil,
+                                             ms: ms[$0] ?? 0, plays: plays[$0] ?? 0) }
+            .sorted { $0.ms > $1.ms }
+        // Opening the page is a second way for these to fill in.
+        for artist in out.artists.prefix(artistsToResolve) where artist.artworkURL == nil || artist.browseId == nil {
+            facts.noticed(artist.title)
+        }
+        if ArtistFacts.genresAvailable {
+            for artist in out.artists.prefix(artistsToResolve) { facts.noticed(artist.title) }
+        }
+        return out
     }
 
     /// The merge of `buckets` restricted to `range` (MergedBucket.toSummary).

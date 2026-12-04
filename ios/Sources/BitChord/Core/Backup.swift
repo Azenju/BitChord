@@ -8,7 +8,7 @@ enum Backup {
     static let schemaVersion = 1
 
     /// The settings that travel: what this app keeps under these prefixes.
-    static let prefixes = ["content.", "player.", "audio.", "queue.", "canvas.", "lyrics.", "detail.", "video.", "appearance.", "local.", "performance."]
+    static let prefixes = ["content.", "player.", "audio.", "queue.", "canvas.", "lyrics.", "detail.", "video.", "appearance.", "local.", "performance.", "replay."]
 
     struct File: Codable, Equatable {
         var app = Backup.appTag

@@ -45,7 +45,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .performance: return [.highPerformance, .refreshRate]
         case .localMusic: return [.localFolder, .allAudioFolders, .filterNonMusic]
         case .storage: return [.imageCache, .listeningHistory]
-        case .yourData: return [.replay, .exportData, .importData]
+        case .yourData: return [.replay, .replayGenres, .exportData, .importData]
         case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .listenTogetherButton,
                                      .queueHistory, .hideSongStatus, .nerdStats]
         }
@@ -62,7 +62,7 @@ enum SettingsRowID: String, Identifiable {
     case highPerformance, refreshRate
     case localFolder, allAudioFolders, filterNonMusic
     case imageCache, listeningHistory
-    case replay, exportData, importData
+    case replay, replayGenres, exportData, importData
     case playNextOnSwipe, dontRepeat, hideVolumeBar, listenTogetherButton, queueHistory, hideSongStatus, nerdStats
 
     var id: String { rawValue }
@@ -106,6 +106,7 @@ enum SettingsRowID: String, Identifiable {
         case .imageCache: return ["Vider le cache des images", "cache", "pochette", "espace"]
         case .listeningHistory: return ["Effacer l'historique d'écoute", "historique", "écoute"]
         case .replay: return ["Replay", "statistiques", "historique", "wrapped", "récap"]
+        case .replayGenres: return ["Déterminer les genres", "genre", "replay", "last.fm"]
         case .exportData: return ["Exporter les données", "sauvegarde", "backup"]
         case .importData: return ["Importer des données", "sauvegarde", "restaurer", "backup"]
         case .playNextOnSwipe: return ["Lire ensuite en glissant", "glisser", "file", "swipe"]
@@ -360,6 +361,8 @@ struct SettingsRowView: View {
     @AppStorage(AudioEffects.spatialKey) private var spatialAudio = false
     @ObservedObject private var effects = AudioEffects.shared
     @State private var historyCleared = false
+    @AppStorage(ArtistFacts.genresKey) private var replayGenres = false
+    @AppStorage(ScrobblePrefs.lastfmApiKey) private var lastfmKey = ""
     @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
     @AppStorage(PerformanceMode.rateKey) private var refreshRate = 0
     @State private var performanceWarning = false
@@ -621,8 +624,16 @@ struct SettingsRowView: View {
                 ReplayView()
             } label: {
                 SettingsLabel(icon: "chart.bar.xaxis", title: "Replay",
-                              subtitle: "Vos meilleures chansons, artistes et albums")
+                              subtitle: "Vos meilleures chansons, artistes, albums et genres")
             }
+        case .replayGenres:
+            SettingsToggle(icon: "guitars", title: "Déterminer les genres",
+                           subtitle: lastfmKey.trimmingCharacters(in: .whitespaces).isEmpty
+                               ? "Nécessite une clé API Last.fm, à saisir dans Compte et intégrations › Last.fm"
+                               : replayGenres
+                               ? "Demande à Last.fm les genres d'un artiste. Seul le nom de l'artiste est envoyé."
+                               : "Le graphique des genres de Replay reste masqué tant que cette option est désactivée",
+                           isOn: $replayGenres)
         case .exportData:
             Group {
                 if let exportURL {
