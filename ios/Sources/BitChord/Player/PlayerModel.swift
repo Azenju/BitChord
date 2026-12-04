@@ -45,6 +45,8 @@ final class PlayerModel: ObservableObject {
     }
 
     private let player = AVPlayer()
+    /// The clock a music video's picture follows.
+    var clock: AVPlayer { player }
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?

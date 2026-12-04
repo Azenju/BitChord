@@ -380,5 +380,22 @@ check(SongInfoRepository.compactCount(950) == "950" && SongInfoRepository.compac
 let creditsPage = SongInfoRepository.parseCreditsPage(json(#"{"x":[{"dismissableDialogContentSectionRenderer":{"title":{"runs":[{"text":"Interprètes"}]},"subtitle":{"runs":[{"text":"Daft Punk"}]}}},{"dismissableDialogContentSectionRenderer":{"title":{"runs":[{"text":"Auteurs"}]},"subtitle":{"runs":[{"text":"Thomas Bangalter\nGuy-Manuel de Homem-Christo"}]}}}]}"#))
 check(creditsPage.map(\.role) == ["Interprètes", "Auteurs"] && creditsPage.last?.names.count == 2, "song info: the credits page")
 
+// Music video renditions and the audio ceiling
+let videoResponse = json(#"{"playabilityStatus":{"status":"OK"},"playerConfig":{"audioConfig":{"loudnessDb":4.5}},"streamingData":{"adaptiveFormats":[
+ {"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\"","width":1920,"height":1080,"bitrate":4000000,"url":"https://v/1080"},
+ {"itag":248,"mimeType":"video/webm; codecs=\"vp9\"","width":1920,"height":1080,"bitrate":3000000,"url":"https://v/vp9"},
+ {"itag":134,"mimeType":"video/mp4; codecs=\"avc1.4d401e\"","width":640,"height":360,"bitrate":600000,"url":"https://v/360"},
+ {"itag":136,"mimeType":"video/mp4; codecs=\"avc1.4d401f\"","width":1280,"height":720,"bitrate":1500000,"url":"https://v/720"},
+ {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":130000,"url":"https://a/140"},
+ {"itag":139,"mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":49000,"url":"https://a/139"}]}}"#)
+let renditions = StreamResolver.videoRenditions(from: videoResponse, client: .ios)
+check(renditions.map(\.height) == [360, 720, 1080], "video: H.264 heights, lowest first, no VP9: \(renditions.map(\.height))")
+check(StreamResolver.pick(renditions, maxHeight: 480)?.height == 360 && StreamResolver.pick(renditions, maxHeight: 144)?.height == 360,
+      "video: the tallest under the ceiling, else the lowest")
+let medium = StreamResolver.stream(from: videoResponse, client: .ios)
+let low = StreamResolver.stream(from: videoResponse, client: .ios, maxKbps: 64)
+check(medium?.url.absoluteString == "https://a/140" && low?.url.absoluteString == "https://a/139" && medium?.loudnessDb == 4.5,
+      "quality: Medium takes 128 kbps, Low the 48 kbps rung, loudness read: \(String(describing: low?.url))")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

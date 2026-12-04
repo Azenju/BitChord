@@ -14,6 +14,11 @@ struct NowPlayingView: View {
     @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
     @AppStorage(AppPrefs.showTotalDuration) private var showTotalDuration = false
     @AppStorage(AppPrefs.showNerdStats) private var showNerdStats = false
+    @AppStorage(AppPrefs.squareVideoThumbnails) private var squareVideo = false
+    @State private var videoFullscreen = false
+
+    /// A music video shows its picture in the sleeve's place (showsMusicVideo).
+    private var videoMode: Bool { player.current?.isVideo == true }
     enum Panel { case artwork, lyrics, queue }
 
     @EnvironmentObject private var player: PlayerModel
@@ -43,7 +48,7 @@ struct NowPlayingView: View {
                 ZStack(alignment: .top) {
                     HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
                         .frame(width: width, height: width)
-                        .opacity(clipShown ? 0 : 1)
+                        .opacity(clipShown || videoMode ? 0 : 1)
                     if let canvas {
                         let height = width / (clipAspect > 0 ? clipAspect : 1)
                         CanvasVideo(
@@ -59,6 +64,18 @@ struct NowPlayingView: View {
                     }
                 }
                 .frame(width: width, alignment: .top)
+                .overlay {
+                    // Across the player's width, the same gutters as everything
+                    // under it, centred where the sleeve's square sits.
+                    if videoMode, panel == .artwork, let song = player.current {
+                        MusicVideoCard(videoId: song.videoId, clock: player.clock, square: squareVideo) {
+                            videoFullscreen = true
+                        }
+                        .padding(.horizontal, squareVideo ? 48 : 24)
+                        .padding(.top, 40)
+                        .frame(width: width, height: width)
+                    }
+                }
                 .opacity(panel == .artwork ? 1 : 0)
                 .scaleEffect(panel == .artwork ? 1 : 1.08, anchor: .top)
                 .animation(.easeInOut(duration: 0.35), value: panel)
@@ -115,6 +132,10 @@ struct NowPlayingView: View {
         .environment(\.colorScheme, .dark)
         .environment(\.inPlayer, true)
         .overlay { NoticeOverlay() }
+        .fullScreenCover(isPresented: $videoFullscreen) {
+            if let song = player.current { MusicVideoFullscreen(videoId: song.videoId, clock: player.clock) }
+        }
+        .onChange(of: videoMode) { _, video in if !video { videoFullscreen = false } }
         .sheet(item: Binding(
             get: { navigator.playlistTarget.flatMap { $0.fromPlayer ? $0 : nil } },
             set: { navigator.playlistTarget = $0 }
@@ -156,7 +177,7 @@ struct NowPlayingView: View {
     /// field the catalogues match on, then goes out anyway. An empty answer
     /// never pulls a playing clip out from under itself.
     private func lookUpCanvas() async {
-        guard let song = player.current, canvasSettings.allowedNow else {
+        guard let song = player.current, canvasSettings.allowedNow, !song.isVideo else {
             canvas = nil
             return
         }

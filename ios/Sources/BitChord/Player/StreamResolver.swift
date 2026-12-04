@@ -20,6 +20,14 @@ struct ResolvedStream {
     var loudnessDb: Double? = nil
 }
 
+/// One height of a music video's picture.
+struct VideoRendition: Equatable {
+    let url: URL
+    let width: Int
+    let height: Int
+    let headers: [String: String]
+}
+
 /// Finds a URL AVPlayer can play for a video id, without NewPipe, PO tokens
 /// or signature deciphering: only clients that hand out plain URLs are used.
 enum StreamResolver {
@@ -93,6 +101,43 @@ enum StreamResolver {
                                   loudnessDb: loudness)
         }
         return nil
+    }
+
+    /// A music video's picture at each height AVPlayer can decode (H.264 in
+    /// MP4), lowest first; the progressive file stands in when there is none.
+    static func videoRenditions(from response: JSON, client: ClientInfo) -> [VideoRendition] {
+        guard response.o("playabilityStatus")?.s("status") == "OK",
+              let data = response.o("streamingData") else { return [] }
+        var headers: [String: String] = [:]
+        if client.mediaUserAgent {
+            headers["User-Agent"] = client.userAgent
+            headers["Accept"] = "*/*"
+        }
+        func rendition(_ format: JSON) -> VideoRendition? {
+            guard let url = format.s("url").flatMap(URL.init(string:)),
+                  let height = format.int("height"), let width = format.int("width"), height > 0 else { return nil }
+            return VideoRendition(url: url, width: width, height: height, headers: headers)
+        }
+        let adaptive = data.a("adaptiveFormats")
+            .filter { format in
+                let mime = format.s("mimeType") ?? ""
+                return mime.hasPrefix("video/mp4") && mime.contains("avc1")
+            }
+            .sorted { ($0.int("bitrate") ?? 0) < ($1.int("bitrate") ?? 0) }
+            .compactMap(rendition)
+        var byHeight: [Int: VideoRendition] = [:]
+        for candidate in adaptive where byHeight[candidate.height] == nil { byHeight[candidate.height] = candidate }
+        if byHeight.isEmpty {
+            for format in data.a("formats") where (format.s("mimeType") ?? "").hasPrefix("video/mp4") {
+                if let candidate = rendition(format), byHeight[candidate.height] == nil { byHeight[candidate.height] = candidate }
+            }
+        }
+        return byHeight.values.sorted { $0.height < $1.height }
+    }
+
+    /// The rendition to hold under `maxHeight`: the tallest beneath it, the lowest when none is.
+    static func pick(_ renditions: [VideoRendition], maxHeight: Int) -> VideoRendition? {
+        renditions.last(where: { $0.height <= maxHeight }) ?? renditions.first
     }
 
     /// Why a response gave nothing usable, in a few words.
