@@ -184,7 +184,7 @@ struct NowPlayingView: View {
                 lyricPreview.padding(.bottom, 8)
             }
             Scrubber(position: player.position, duration: player.duration, label: qualityLabel) { player.seek(to: $0) }
-            transport.padding(.vertical, 18)
+            transport.padding(.vertical, 8)
             VolumeSlider().frame(height: 32).padding(.bottom, 14)
             actionRow
         }
@@ -259,21 +259,25 @@ struct NowPlayingView: View {
         return label.replacingOccurrences(of: #" · itag \d+"#, with: "", options: .regularExpression)
     }
 
+    /// Back, play/pause, next (TransportRow): each centred in a third of the
+    /// row, so the outer margins take half a gap; the skip glyphs drawn a
+    /// little flatter than they are wide.
     private var transport: some View {
         HStack(spacing: 0) {
-            Spacer()
             Button { player.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 36)).frame(width: 76, height: 76).contentShape(Rectangle())
+                Image(systemName: "backward.fill").font(.system(size: 40))
+                    .scaleEffect(x: 1, y: 0.85)
+                    .frame(width: 60, height: 60).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
-            Spacer()
+            .frame(maxWidth: .infinity)
             Button { player.togglePlay() } label: {
                 ZStack {
                     if player.isLoading {
                         ProgressView().controlSize(.large).tint(.white)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 54))
+                            .font(.system(size: 58))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
@@ -281,61 +285,136 @@ struct NowPlayingView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
-            Spacer()
+            .frame(maxWidth: .infinity)
             Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 36)).frame(width: 76, height: 76).contentShape(Rectangle())
+                Image(systemName: "forward.fill").font(.system(size: 40))
+                    .scaleEffect(x: 1, y: 0.85)
+                    .frame(width: 60, height: 60).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
-            Spacer()
+            .frame(maxWidth: .infinity)
         }
-        .frame(height: 76)
+        .frame(height: 92)
     }
 
-    /// Lyrics · [shuffle | repeat | ∞] · queue, with AirPlay beside the pill.
+    /// Lyrics, the capsule, the queue (PlayerActionRow): the output glyph
+    /// alone in the middle, the three playback modes in a capsule while the
+    /// queue is up, the two glyphs drawing in beside the lone one.
     private var actionRow: some View {
-        HStack {
-            panelButton(.lyrics, icon: "quote.bubble")
-            Spacer()
-            HStack(spacing: 0) {
-                pillSegment("shuffle", active: false) { player.shuffleUpNext() }
-                pillDivider
-                pillSegment(player.repeatMode == .one ? "repeat.1" : "repeat", active: player.repeatMode != .off) { player.cycleRepeat() }
-                pillDivider
-                pillSegment("infinity", active: player.autoplay) { player.autoplay.toggle() }
-                pillDivider
-                AirPlayButton().frame(width: 44, height: 40)
+        GeometryReader { geo in
+            let width = geo.size.width
+            let edgeInset = max((width - Self.bottomAction * 2 - Self.pillWidth(3)) / 4, 0)
+            let compactInset = max((width - Self.bottomAction * 2 - Self.pillWidth(2)) / 4, 0)
+            let closeIn = panel == .queue ? 0 : compactInset - edgeInset
+            ZStack {
+                HStack(spacing: 0) {
+                    BottomGlyph(systemImage: "quote.bubble", highlighted: panel == .lyrics) { toggle(.lyrics) }
+                        .offset(x: closeIn)
+                    Spacer(minLength: 0)
+                    BottomGlyph(systemImage: "list.bullet", highlighted: panel == .queue) { toggle(.queue) }
+                        .offset(x: -closeIn)
+                }
+                .padding(.horizontal, edgeInset)
+                Group {
+                    if panel == .queue {
+                        HStack(spacing: 0) {
+                            PillSegment(systemImage: "shuffle", highlighted: player.shuffleEnabled) { player.toggleShuffle() }
+                            pillDivider
+                            PillSegment(systemImage: player.repeatMode == .one ? nil : "repeat", label: player.repeatMode == .one ? "1" : nil,
+                                        highlighted: player.repeatMode != .off) { player.cycleRepeat() }
+                            pillDivider
+                            PillSegment(systemImage: "infinity", highlighted: player.autoplay) { player.autoplay.toggle() }
+                        }
+                        .frame(height: Self.bottomAction)
+                        .background(.white.opacity(0.12), in: Capsule())
+                        .clipShape(Capsule())
+                        .transition(.opacity.animation(.easeOut(duration: 0.18).delay(0.14)))
+                    } else {
+                        AirPlayButton()
+                            .frame(width: Self.bottomAction, height: Self.bottomAction)
+                            .transition(.opacity.animation(.easeOut(duration: 0.14)))
+                    }
+                }
             }
-            .padding(.horizontal, 4)
-            .glassCapsule()
-            Spacer()
-            panelButton(.queue, icon: "list.bullet")
+            .frame(width: width, height: Self.bottomAction)
+            .animation(.easeInOut(duration: 0.22), value: panel == .queue)
         }
+        .frame(height: Self.bottomAction)
+    }
+
+    private static let bottomAction: CGFloat = 44
+    private static let pillSegment: CGFloat = 64
+    private static func pillWidth(_ segments: Int) -> CGFloat {
+        pillSegment * CGFloat(segments) + CGFloat(segments - 1)
     }
 
     private var pillDivider: some View {
-        Rectangle().fill(.white.opacity(0.2)).frame(width: 0.5, height: 18)
+        Rectangle().fill(.white.opacity(0.2)).frame(width: 1, height: Self.bottomAction)
     }
 
-    private func pillSegment(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(active ? Theme.accent : .white.opacity(0.9))
-                .frame(width: 44, height: 40)
-                .contentShape(Rectangle())
+    private func toggle(_ target: Panel) {
+        withAnimation(.spring(duration: 0.4)) { panel = panel == target ? .artwork : target }
+    }
+}
+
+/// The lyrics and queue glyphs (BottomGlyph): lit, Apple's way, as a rounded
+/// tile with the glyph cut out of it, so the artwork shows through.
+private struct BottomGlyph: View {
+    let systemImage: String
+    var highlighted = false
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            ZStack {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(.white.opacity(0.62))
+                        .frame(width: 35, height: 35)
+                        .overlay(glyph.foregroundStyle(.black).blendMode(.destinationOut))
+                        .compositingGroup()
+                } else {
+                    glyph.foregroundStyle(.white.opacity(0.75))
+                }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private func panelButton(_ target: Panel, icon: String) -> some View {
+    private var glyph: some View {
+        Image(systemName: systemImage).font(.system(size: 20, weight: .medium))
+    }
+}
+
+/// One segment of the playback-modes capsule (PillSegment): lit with a faint
+/// veil, its glyph full white; otherwise three quarters.
+private struct PillSegment: View {
+    var systemImage: String?
+    var label: String? = nil
+    var highlighted = false
+    let action: () -> Void
+
+    var body: some View {
         Button {
-            withAnimation(.spring(duration: 0.4)) { panel = panel == target ? .artwork : target }
+            UISelectionFeedbackGenerator().selectionChanged()
+            action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
-                .frame(width: 44, height: 44)
-                .background(panel == target ? Color.white.opacity(0.22) : .clear, in: Circle())
-                .contentShape(Circle())
+            ZStack {
+                if let systemImage {
+                    Image(systemName: systemImage).font(.system(size: 19, weight: .medium))
+                } else if let label {
+                    Text(label).font(.system(size: 17, weight: .bold))
+                }
+            }
+            .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
+            .frame(width: 64, height: 44)
+            .background(highlighted ? Color.white.opacity(0.14) : .clear)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

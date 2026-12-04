@@ -114,6 +114,8 @@ final class PlayerModel: ObservableObject {
         playingFrom = source
         resetAutoplay()
         userQueuedIds = []
+        shuffleEnabled = false
+        unshuffledUpNext = nil
         queue = songs
         index = startAt
         loadCurrent()
@@ -121,6 +123,8 @@ final class PlayerModel: ObservableObject {
 
     func shuffle(_ songs: [Song], source: String? = nil) {
         play(songs.shuffled(), source: source)
+        shuffleEnabled = true
+        unshuffledUpNext = songs
     }
 
     /// A search hit or a shelf track (MainActivity.playRadio): the tapped song
@@ -293,6 +297,33 @@ final class PlayerModel: ObservableObject {
         case .off: repeatMode = .all
         case .all: repeatMode = .one
         case .one: repeatMode = .off
+        }
+    }
+
+    /// Shuffle as a mode (the queue's shuffle segment): on, what is still to
+    /// come is shuffled; off, it goes back to the order it had, with anything
+    /// added meanwhile kept after it.
+    @Published private(set) var shuffleEnabled = false
+    private var unshuffledUpNext: [Song]?
+
+    func toggleShuffle() {
+        if shuffleEnabled {
+            if let original = unshuffledUpNext, index + 1 <= queue.count {
+                var upcoming = Array(queue[(index + 1)...])
+                var restored: [Song] = []
+                for song in original {
+                    if let at = upcoming.firstIndex(where: { $0.videoId == song.videoId }) {
+                        restored.append(upcoming.remove(at: at))
+                    }
+                }
+                queue = Array(queue[...index]) + restored + upcoming
+            }
+            unshuffledUpNext = nil
+            shuffleEnabled = false
+        } else {
+            unshuffledUpNext = index + 1 <= queue.count ? Array(queue[(index + 1)...]) : []
+            shuffleUpNext()
+            shuffleEnabled = true
         }
     }
 
