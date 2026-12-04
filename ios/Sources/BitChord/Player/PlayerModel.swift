@@ -11,6 +11,8 @@ final class PlayerModel: ObservableObject {
 
     enum RepeatMode { case off, all, one }
     enum LyricsState { case idle, loading, loaded, empty }
+    /// Where each source stands for the track playing (LyricsProviderState).
+    enum LyricsProviderState { case notFetched, fetching, found, notFound }
 
     @Published private(set) var queue: [Song] = []
     @Published private(set) var index = 0
@@ -22,6 +24,10 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var lyricsState: LyricsState = .idle
     /// Which database the lyrics came from.
     @Published private(set) var lyricsSource: LyricsSource?
+    /// What each source answered for this track, for the provider chooser.
+    @Published private(set) var lyricsProviders: [LyricsSource: LyricsProviderState] = [:]
+    private var providerLines: [LyricsSource: [LyricLine]] = [:]
+    private var providerTask: Task<Void, Never>?
     /// Translated lines by line id, while translation is on.
     @Published private(set) var translations: [Int: String] = [:]
     @Published private(set) var translating = false
@@ -945,30 +951,89 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    private func lyricsQuery(_ song: Song) -> LyricsQuery {
+        LyricsQuery(videoId: song.videoId, title: song.title, artist: song.artist, album: song.album,
+                    durationMs: Int((song.durationSeconds ?? 0) * 1000))
+    }
+
     private func loadLyrics(for song: Song) {
         lyricsTask?.cancel()
+        providerTask?.cancel()
         translationTask?.cancel()
         lyrics = []
         lyricsSource = nil
         translations = [:]
         translating = false
         lyricsState = .loading
+        providerLines = [:]
         let settings = LyricsSettings.shared
-        let query = LyricsQuery(
-            videoId: song.videoId, title: song.title, artist: song.artist, album: song.album,
-            durationMs: Int((song.durationSeconds ?? 0) * 1000)
-        )
+        let query = lyricsQuery(song)
         let order = settings.order
         let enabled = settings.enabled
         let preferWordSync = settings.preferWordSync
+        var asking: [LyricsSource: LyricsProviderState] = [:]
+        for source in LyricsSource.ordered(order) { asking[source] = enabled.contains(source) ? .fetching : .notFetched }
+        lyricsProviders = asking
+        let videoId = song.videoId
         lyricsTask = Task { [weak self] in
-            let result = await LyricsRepository.lyrics(query, order: order, enabled: enabled, preferWordSync: preferWordSync)
+            let result = await LyricsRepository.lyrics(query, order: order, enabled: enabled,
+                                                       preferWordSync: preferWordSync) { [weak self] source, lines in
+                await self?.noteProvider(source, lines, videoId: videoId)
+            }
             guard let self, !Task.isCancelled, self.current?.videoId == song.videoId else { return }
-            self.lyrics = result?.lines ?? []
-            self.lyricsSource = result?.source
-            self.lyricsState = self.lyrics.isEmpty ? .empty : .loaded
-            if LyricsSettings.shared.autoTranslate { self.translateLyrics() }
+            // Sources the lookup stopped before reading were never really asked.
+            for (source, state) in self.lyricsProviders where state == .fetching { self.lyricsProviders[source] = .notFetched }
+            self.showLyrics(result?.lines ?? [], from: result?.source)
         }
+    }
+
+    private func noteProvider(_ source: LyricsSource, _ lines: [LyricLine]?, videoId: String) {
+        guard current?.videoId == videoId else { return }
+        providerLines[source] = lines
+        lyricsProviders[source] = lines == nil ? .notFound : .found
+    }
+
+    private func showLyrics(_ lines: [LyricLine], from source: LyricsSource?) {
+        translationTask?.cancel()
+        translations = [:]
+        translating = false
+        lyrics = lines
+        lyricsSource = source
+        lyricsState = lines.isEmpty ? .empty : .loaded
+        if LyricsSettings.shared.autoTranslate { translateLyrics() }
+    }
+
+    /// The lyrics from `source` instead (LyricsProviderSheet): at once when it
+    /// already answered, else asked now.
+    func chooseLyricsSource(_ source: LyricsSource) {
+        guard let song = current, source != lyricsSource else { return }
+        if let lines = providerLines[source] {
+            showLyrics(lines, from: source)
+            return
+        }
+        guard lyricsProviders[source] != .notFound else { return }
+        lyricsTask?.cancel()
+        providerTask?.cancel()
+        lyricsProviders[source] = .fetching
+        let query = lyricsQuery(song)
+        let videoId = song.videoId
+        providerTask = Task { [weak self] in
+            let lines = await LyricsRepository.single(source, query)
+            guard let self, !Task.isCancelled, self.current?.videoId == videoId else { return }
+            self.providerLines[source] = lines
+            self.lyricsProviders[source] = lines == nil ? .notFound : .found
+            if let lines { self.showLyrics(lines, from: source) }
+        }
+    }
+
+    /// The lyric clock: the playhead less the lyrics offset (adjustedLyricsPosition), in ms.
+    var lyricsMs: Double { max(position * 1000 - Double(LyricsSettings.shared.offsetMs), 0) }
+    /// The same, read straight off the player for drawing every frame.
+    var liveLyricsMs: Double { max(livePosition * 1000 - Double(LyricsSettings.shared.offsetMs), 0) }
+
+    /// Seeks to where a line is heard, the offset put back (adjustedLyricsSeekTarget).
+    func seekToLyric(_ seconds: Double) {
+        seek(to: max(seconds + Double(LyricsSettings.shared.offsetMs) / 1000, 0))
     }
 
     /// Reloads the lyrics after the sources changed in Settings.

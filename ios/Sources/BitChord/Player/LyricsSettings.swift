@@ -23,6 +23,11 @@ final class LyricsSettings: ObservableObject {
     @Published var autoTranslate: Bool { didSet { save() } }
     /// The language translations are made into.
     @Published var translationLanguage: String { didSet { save() } }
+    /// Shifts every synced line against the playhead (lyricsOffsetMs): positive shows them later.
+    @Published var offsetMs: Int { didSet { save() } }
+
+    static let offsetRange = -5_000...5_000
+    static let offsetStep = 100
 
     var enabled: Set<LyricsSource> { Set(LyricsSource.allCases).subtracting(disabled) }
 
@@ -36,6 +41,11 @@ final class LyricsSettings: ObservableObject {
         autoTranslate = defaults.object(forKey: "lyrics.autoTranslate") as? Bool ?? false
         let phone = Locale.preferredLanguages.first.map { String($0.prefix(2)) } ?? "fr"
         translationLanguage = defaults.string(forKey: "lyrics.translationLanguage") ?? phone
+        offsetMs = Self.clampedOffset(defaults.integer(forKey: "lyrics.offsetMs"))
+    }
+
+    static func clampedOffset(_ ms: Int) -> Int {
+        min(max(ms, offsetRange.lowerBound), offsetRange.upperBound)
     }
 
     /// Read again after a backup was restored under it.
@@ -48,6 +58,7 @@ final class LyricsSettings: ObservableObject {
         showPreview = defaults.object(forKey: "lyrics.preview") as? Bool ?? true
         autoTranslate = defaults.object(forKey: "lyrics.autoTranslate") as? Bool ?? false
         translationLanguage = defaults.string(forKey: "lyrics.translationLanguage") ?? translationLanguage
+        offsetMs = Self.clampedOffset(defaults.integer(forKey: "lyrics.offsetMs"))
     }
 
     private func save() {
@@ -58,6 +69,7 @@ final class LyricsSettings: ObservableObject {
         defaults.set(showPreview, forKey: "lyrics.preview")
         defaults.set(autoTranslate, forKey: "lyrics.autoTranslate")
         defaults.set(translationLanguage, forKey: "lyrics.translationLanguage")
+        defaults.set(offsetMs, forKey: "lyrics.offsetMs")
     }
 
     func toggle(_ source: LyricsSource) {

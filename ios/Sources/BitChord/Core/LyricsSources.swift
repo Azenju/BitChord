@@ -523,13 +523,13 @@ enum LyricsRepository {
         _ query: LyricsQuery,
         order: [LyricsSource] = LyricsSource.allCases,
         enabled: Set<LyricsSource> = Set(LyricsSource.allCases),
-        preferWordSync: Bool = false
+        preferWordSync: Bool = false,
+        /// Told of each source as its answer is read, found (its lines) or not (nil).
+        report: (@Sendable (LyricsSource, [LyricLine]?) async -> Void)? = nil
     ) async -> Result? {
         let sequence = LyricsSource.ordered(order).filter { enabled.contains($0) }
         guard !sequence.isEmpty else { return nil }
-        let search = LyricsQuery(videoId: query.videoId, title: query.title.forLyricsSearch,
-                                 artist: query.artist.artistForLyricsSearch, album: query.album,
-                                 durationMs: query.durationMs)
+        let search = searchable(query)
 
         // The recording first, so every source that can use an ISRC does (2.5 s at most).
         var isrc = await isrcCache.get(query.videoId)
@@ -556,7 +556,9 @@ enum LyricsRepository {
         var plain: Result?
         for (source, task) in tasks {
             if Task.isCancelled { return nil }
-            guard let lines = await task.value else { continue }
+            let answer = await task.value
+            if let report { await report(source, answer) }
+            guard let lines = answer else { continue }
             let result = Result(source: source, lines: lines)
             if lines.contains(where: \.isWordSynced) { return result }
             if lines.contains(where: { $0.timeMs > 0 }) {
@@ -567,6 +569,21 @@ enum LyricsRepository {
             }
         }
         return lineSynced ?? plain
+    }
+
+    /// One source asked on its own, for the provider chooser (fetchLyricsFrom).
+    static func single(_ source: LyricsSource, _ query: LyricsQuery) async -> [LyricLine]? {
+        let search = searchable(query)
+        let isrc = await isrcCache.get(query.videoId)
+        let found = await fetch(source, search, isrc: isrc, hit: nil, documents: LyricsDocuments())
+        guard let found, !found.isEmpty, !LyricShaping.isInstrumentalNotice(found) else { return nil }
+        return LyricShaping.finished(found)
+    }
+
+    private static func searchable(_ query: LyricsQuery) -> LyricsQuery {
+        LyricsQuery(videoId: query.videoId, title: query.title.forLyricsSearch,
+                    artist: query.artist.artistForLyricsSearch, album: query.album,
+                    durationMs: query.durationMs)
     }
 
     private static func fetch(_ source: LyricsSource, _ query: LyricsQuery, isrc: String?,

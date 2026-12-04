@@ -52,9 +52,10 @@ struct LyricsPanel: View {
     @ObservedObject private var settings = LyricsSettings.shared
     /// While the listener scrolls, the panel stops following the song.
     @State private var browsingUntil = Date.distantPast
+    @State private var choosingSource = false
 
     private var active: Int {
-        LyricCursor.index(player.lyrics, atMs: player.position * 1000 + LyricCursor.leadMs)
+        LyricCursor.index(player.lyrics, atMs: player.lyricsMs + LyricCursor.leadMs)
     }
 
     var body: some View {
@@ -91,7 +92,7 @@ struct LyricsPanel: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             browsingUntil = .distantPast
-                            player.seek(to: line.time)
+                            player.seekToLyric(line.time)
                         }
                     }
                 }
@@ -123,10 +124,22 @@ struct LyricsPanel: View {
     /// Where the lyrics came from, and the translate switch.
     private var footer: some View {
         HStack(spacing: 10) {
+            // The source is a choice, not a fact: the line that opens the chooser.
             if let source = player.lyricsSource {
-                Text(source.label)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    choosingSource = true
+                } label: {
+                    Text(source.label)
+                        .font(.system(size: 12, weight: .semibold))
+                        .underline()
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Choisir la source des paroles")
+                .sheet(isPresented: $choosingSource) {
+                    LyricsProviderSheet().environmentObject(player)
+                }
             }
             Spacer()
             if player.translating {
@@ -188,7 +201,7 @@ private struct LyricRow: View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 8) {
             if isActive {
                 TimelineView(.animation(minimumInterval: nil, paused: !player.isPlaying)) { _ in
-                    let now = player.livePosition * 1000
+                    let now = player.liveLyricsMs
                     VStack(alignment: trailing ? .trailing : .leading, spacing: 6) {
                         SungLine(line: line, positionMs: now, font: LyricStyle.font, size: LyricStyle.size,
                                  trailing: trailing)
@@ -382,7 +395,7 @@ private struct GapDots: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: nil, paused: !player.isPlaying)) { _ in
-            let now = player.livePosition * 1000
+            let now = player.liveLyricsMs
             let span = Double(max(endMs - startMs, 1))
             let progress = min(max((now - Double(startMs)) / span, 0), 1)
             let breathe = 1 + 0.06 * sin(now / 450)
@@ -433,7 +446,7 @@ struct LyricStrip: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { _ in
-            let now = player.livePosition * 1000
+            let now = player.liveLyricsMs
             let index = LyricCursor.index(player.lyrics, atMs: now + 150)
             let line = player.lyrics.indices.contains(index) ? player.lyrics[index] : nil
             let text = line?.text ?? ""

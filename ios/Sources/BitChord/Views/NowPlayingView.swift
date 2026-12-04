@@ -23,6 +23,7 @@ struct NowPlayingView: View {
     @AppStorage(AppPrefs.playerTheme) private var playerTheme = "default"
     @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
     @State private var partyMembers = false
+    @State private var lyricsOffsetOpen = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
     /// A music video shows its picture, unless "Version musicale seule" plays it as audio.
@@ -164,6 +165,7 @@ struct NowPlayingView: View {
                 .environmentObject(account)
                 .environment(\.colorScheme, .dark)
         }
+        .sheet(isPresented: $lyricsOffsetOpen) { LyricsOffsetSheet() }
         .sheet(isPresented: $partyMembers) {
             ListenTogetherMembersSheet()
                 .environmentObject(account)
@@ -299,6 +301,12 @@ struct NowPlayingView: View {
                 }
                 Menu {
                     SongMenuItems(song: song)
+                    // The player's own: about the track playing right now.
+                    Section {
+                        Button { lyricsOffsetOpen = true } label: {
+                            Label("Décalage des paroles", systemImage: "slider.horizontal.3")
+                        }
+                    }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16, weight: .bold))
