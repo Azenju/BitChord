@@ -40,10 +40,16 @@ struct BrowseView: View {
                     } else {
                         releaseHeader(page)
                     }
+                    // A release's blurb sits above its tracks; an artist's closes the page.
+                    if isAlbum, let about = page.about, !about.isEmpty {
+                        AboutBlurb(title: "À propos de l'album", text: about, tint: palette.accent)
+                            .padding(.bottom, 12)
+                    }
                     songs(page)
                     ForEach(page.shelves) { ShelfSection(shelf: $0) }
-                    if let about = page.about, !isCollection {
-                        aboutSection(about)
+                    if isArtist, let about = page.about, !about.isEmpty {
+                        AboutBlurb(title: "À propos de l'artiste", text: about, tint: palette.accent)
+                            .padding(.top, 28)
                     }
                 }
                 .padding(.bottom, 24)
@@ -363,12 +369,7 @@ struct BrowseView: View {
     @ViewBuilder private func songs(_ page: BrowsePage) -> some View {
         if !page.songs.isEmpty {
             if isArtist {
-                // Top songs, four to a page, as Recents on the home.
-                ShelfSection(shelf: HomeShelf(
-                    title: "Titres populaires", strapline: nil,
-                    items: page.songs.map { ShelfItem(title: $0.title, subtitle: $0.album ?? $0.artist, thumbnailURL: $0.thumbnailURL, videoId: $0.videoId) },
-                    isList: true
-                ))
+                ArtistTopSongs(songs: Array(page.songs.prefix(20)), source: page.title, tint: palette.accent)
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(page.songs.enumerated()), id: \.offset) { offset, song in
@@ -391,21 +392,6 @@ struct BrowseView: View {
                 .padding(.bottom, 26)
             }
         }
-    }
-
-    private func aboutSection(_ about: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("À propos").font(.system(size: 20, weight: .bold))
-            Text(about)
-                .font(.system(size: 15))
-                .foregroundStyle(.secondary)
-                .lineLimit(6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .glass(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .padding(.horizontal, Theme.gutter)
-        .padding(.bottom, 26)
     }
 
     private func load() async {
@@ -612,5 +598,111 @@ struct PunchedPlayButton: View {
         }
         .buttonStyle(PressScaleStyle())
         .accessibilityLabel("Lecture")
+    }
+}
+
+/// An artist's songs, sideways four at a time and stopping at twenty, so they
+/// don't bury the release shelves (the top songs pager in DetailScreen).
+private struct ArtistTopSongs: View {
+    let songs: [Song]
+    let source: String
+    let tint: Color
+    @EnvironmentObject private var player: PlayerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Meilleures chansons")
+                .font(Typo.headlineMedium)
+                .padding(.horizontal, Theme.gutter)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(stride(from: 0, to: songs.count, by: 4)), id: \.self) { start in
+                        VStack(spacing: 0) {
+                            ForEach(start..<min(start + 4, songs.count), id: \.self) { position in
+                                row(songs[position], at: position)
+                            }
+                        }
+                        .containerRelativeFrame(.horizontal) { width, _ in Theme.trackColumnWidth(width) }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, Theme.gutter, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func row(_ song: Song, at position: Int) -> some View {
+        let isCurrent = player.current?.videoId == song.videoId
+        return HStack(spacing: 12) {
+            Artwork(url: song.thumbnailURL, cornerRadius: 7)
+                .frame(width: song.isVideo ? 48 * 16 / 9 : 48, height: 48)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title)
+                    .font(Typo.titleMedium)
+                    .foregroundStyle(isCurrent ? tint : .white)
+                    .lineLimit(1)
+                Text(song.artist)
+                    .font(Typo.bodyMedium)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            SongMenu(song: song)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { player.play(songs, startAt: position, source: source) }
+        .contextMenu { SongMenuItems(song: song) }
+    }
+}
+
+/// A release's or an artist's blurb (AboutSection): two lines, then Plus to
+/// read the rest.
+private struct AboutBlurb: View {
+    let title: String
+    let text: String
+    let tint: Color
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
+
+    private var clipped: Bool { !expanded && fullHeight > shownHeight + 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(Typo.titleMedium)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
+            Text(text)
+                .font(Typo.bodyLarge.weight(.medium))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(expanded ? nil : 2)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                .background(alignment: .top) {
+                    // The whole text at the same width, to know whether Plus is needed.
+                    Text(text)
+                        .font(Typo.bodyLarge.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+                .onTapGesture { if clipped || expanded { withAnimation(.easeInOut(duration: 0.25)) { expanded.toggle() } } }
+            if clipped || expanded {
+                Button(expanded ? "Moins" : "Plus") {
+                    withAnimation(.easeInOut(duration: 0.25)) { expanded.toggle() }
+                }
+                .font(Typo.labelLarge)
+                .foregroundStyle(tint)
+                .buttonStyle(.plain)
+                .padding(.vertical, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.gutter + 6)
     }
 }
