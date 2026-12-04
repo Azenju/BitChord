@@ -491,5 +491,33 @@ let preview = PartyPreview(json: json(#"{"code":"ABC123","hostName":"Sam","membe
 check(preview.hostName == "Sam" && preview.memberCount == 2 && preview.members.count == 2 && preview.members[0].isHost,
       "party: a preview reads")
 
+// Local music
+check(LocalLibrary.isAudio("a.FLAC") && LocalLibrary.isAudio("x.m4a") && !LocalLibrary.isAudio("cover.jpg") && !LocalLibrary.isAudio("noext"),
+      "local: audio files by extension")
+let guessed = LocalLibrary.guess(fileName: "01 - Daft Punk - One More Time.mp3")
+check(guessed.track == 1 && guessed.artist == "Daft Punk" && guessed.title == "One More Time",
+      "local: a file name read as track, artist and title: \(guessed)")
+let plain = LocalLibrary.guess(fileName: "2049.flac")
+check(plain.track == nil && plain.artist == nil && plain.title == "2049", "local: a number alone is a title: \(plain)")
+func localTrack(_ path: String, _ title: String, artist: String = "A", album: String? = nil, number: Int? = nil,
+                seconds: Double = 200, added: Double = 0) -> LocalTrack {
+    LocalTrack(path: path, title: title, artist: artist, album: album, durationSeconds: seconds, trackNumber: number,
+               artworkFile: nil, added: Date(timeIntervalSince1970: added), modified: Date(timeIntervalSince1970: added), size: 1)
+}
+let localSet = [
+    localTrack("Rock/b.mp3", "Beta", artist: "X & Y", album: "Al", number: 2, added: 2),
+    localTrack("Rock/a.mp3", "alpha", artist: "X", album: "Al", number: 1, added: 1),
+    localTrack("memo.m4a", "Memo", seconds: 12, added: 3),
+]
+check(LocalLibrary.sorted(localSet, by: .titleAscending).map(\.title) == ["alpha", "Beta", "Memo"]
+      && LocalLibrary.sorted(localSet, by: .dateAdded).first?.title == "Memo", "local: sorts")
+check(LocalLibrary.isNonMusic(localSet[2]) && !LocalLibrary.isNonMusic(localSet[0]), "local: short clips are not music")
+let albums = LocalLibrary.groups(localSet, by: .albums)
+check(albums.count == 1 && albums[0].tracks.map(\.title) == ["alpha", "Beta"], "local: an album in track order")
+check(LocalLibrary.groups(localSet, by: .artists).map(\.title) == ["A", "X"], "local: artists by their first name credited")
+check(LocalLibrary.groups(localSet, by: .folders).map(\.title) == ["/", "Rock"], "local: folders")
+check(localSet[0].videoId == "local:Rock/b.mp3" && LocalLibrary.path(of: localSet[0].videoId) == "Rock/b.mp3"
+      && LocalLibrary.durationText(3725) == "1:02:05", "local: ids and durations")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

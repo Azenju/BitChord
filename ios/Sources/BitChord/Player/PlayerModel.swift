@@ -349,7 +349,7 @@ final class PlayerModel: ObservableObject {
 
     /// Tells YouTube Music the track started, so it lands in the account's history.
     private func startReport(for song: Song) {
-        guard InnerTube.shared.session != nil else { report = nil; return }
+        guard InnerTube.shared.session != nil, !LocalLibrary.isLocal(song.videoId) else { report = nil; return }
         let cpn = InnerTube.newCPN()
         report = (song.videoId, cpn, nil)
         Task { [weak self] in
@@ -534,6 +534,13 @@ final class PlayerModel: ObservableObject {
 
     /// The user's addons first (lossless when they have it), then YouTube.
     private func resolveStream(for song: Song) async throws -> ResolvedStream {
+        // A file of the local music folder plays as it is.
+        if LocalLibrary.isLocal(song.videoId) {
+            guard let url = LocalMusic.shared.fileURL(for: song.videoId), FileManager.default.fileExists(atPath: url.path) else {
+                throw NSError(domain: "BitChord", code: 404, userInfo: [NSLocalizedDescriptionKey: "Ce fichier n'est plus dans le dossier de musique locale."])
+            }
+            return ResolvedStream(url: url, headers: [:], isHLS: false, client: "Local", format: url.pathExtension.uppercased())
+        }
         let addons = AddonStore.shared.active
         if addons.contains(where: { !triedClients.contains(AddonResolver.label($0)) }) {
             let (hit, failures) = await AddonResolver.resolve(song: song, addons: addons, excluding: triedClients)
@@ -574,7 +581,8 @@ final class PlayerModel: ObservableObject {
 
     private func attach(_ stream: ResolvedStream, resumeAt: Double = 0) {
         currentStream = stream
-        streamLabel = stream.client.hasPrefix("Addon ")
+        streamLabel = stream.client == "Local" ? "Sur cet appareil · \(stream.format)"
+            : stream.client.hasPrefix("Addon ")
             ? "\(stream.format) · \(stream.client.dropFirst(6))"
             : "YouTube · \(stream.format)"
         triedClients.insert(stream.client)
@@ -710,7 +718,7 @@ final class PlayerModel: ObservableObject {
     /// on every track change, so a played suggestion is replaced by a new one
     /// at the end rather than everything arriving in one burst.
     private func loadAutoplayForCurrentTrack() {
-        guard autoplay, repeatMode != .all, let current else { return }
+        guard autoplay, repeatMode != .all, let current, !LocalLibrary.isLocal(current.videoId) else { return }
         // A party's AutoPlay is its host's.
         if ListenTogether.shared.inParty && !ListenTogether.shared.isHost { return }
         if dontRepeatSuggestions { sessionSongHistory.append(current) }

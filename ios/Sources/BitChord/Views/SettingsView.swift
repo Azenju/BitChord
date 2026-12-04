@@ -2,10 +2,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The settings' pages (SettingsCategory in SettingsSheet.kt), in Android's
-/// order. Downloads, local music, performance and language have nothing to
-/// set on iOS and are left out.
+/// order. Downloads (left out for now), performance and language have
+/// nothing to set on iOS yet.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case playback, content, appearance, storage, yourData, miscellaneous
+    case playback, content, appearance, localMusic, storage, yourData, miscellaneous
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .playback: return "Lecture"
         case .content: return "Préférences de contenu"
         case .appearance: return "Apparence"
+        case .localMusic: return "Musique locale"
         case .storage: return "Stockage"
         case .yourData: return "Sauvegarde et restauration"
         case .miscellaneous: return "Divers"
@@ -25,6 +26,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .playback: return "play.circle"
         case .content: return "play.rectangle"
         case .appearance: return "paintbrush"
+        case .localMusic: return "music.note.house"
         case .storage: return "internaldrive"
         case .yourData: return "externaldrive.badge.timemachine"
         case .miscellaneous: return "ellipsis.circle"
@@ -36,6 +38,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .playback: return [.loudness, .loudnessSpeaker]
         case .content: return [.hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
         case .appearance: return [.showTotalDuration, .animatedCover, .hideLyricsPreview, .lyricsSources]
+        case .localMusic: return [.localFolder, .allAudioFolders, .filterNonMusic]
         case .storage: return [.imageCache, .listeningHistory]
         case .yourData: return [.replay, .exportData, .importData]
         case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .listenTogetherButton,
@@ -49,6 +52,7 @@ enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker
     case hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
     case showTotalDuration, animatedCover, hideLyricsPreview, lyricsSources
+    case localFolder, allAudioFolders, filterNonMusic
     case imageCache, listeningHistory
     case replay, exportData, importData
     case playNextOnSwipe, dontRepeat, hideVolumeBar, listenTogetherButton, queueHistory, hideSongStatus, nerdStats
@@ -68,6 +72,9 @@ enum SettingsRowID: String, Identifiable {
         case .animatedCover: return ["Pochette animée", "canvas", "vidéo", "données mobiles", "cellulaire"]
         case .hideLyricsPreview: return ["Masquer les paroles", "paroles", "aperçu", "lyrics"]
         case .lyricsSources: return ["Sources des paroles", "paroles", "lrclib", "traduction", "lyrics"]
+        case .localFolder: return ["Dossier de musique locale", "dossier", "hors ligne", "fichiers", "local"]
+        case .allAudioFolders: return ["Utiliser tous les dossiers audio", "dossier", "local"]
+        case .filterNonMusic: return ["Filtrer l'audio non musical", "podcast", "enregistrement", "mémo vocal"]
         case .imageCache: return ["Vider le cache des images", "cache", "pochette", "espace"]
         case .listeningHistory: return ["Effacer l'historique d'écoute", "historique", "écoute"]
         case .replay: return ["Replay", "statistiques", "historique", "wrapped", "récap"]
@@ -309,6 +316,8 @@ struct SettingsRowView: View {
     @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
     @State private var cacheBytes = URLCache.shared.currentDiskUsage
     @State private var historyCleared = false
+    @ObservedObject private var localMusic = LocalMusic.shared
+    @State private var pickingFolder = false
     @State private var importing = false
     @State private var dataStatus: String?
     @State private var exportURL: URL?
@@ -361,6 +370,27 @@ struct SettingsRowView: View {
             } label: {
                 SettingsLabel(icon: "text.quote", title: "Sources des paroles")
             }
+        case .localFolder:
+            Button { pickingFolder = true } label: {
+                SettingsLabel(icon: "folder", title: "Dossier de musique locale",
+                              subtitle: localMusic.folderName ?? "Tous les dossiers audio")
+            }
+            .foregroundStyle(.primary)
+            .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result { localMusic.choose(url) }
+            }
+        case .allAudioFolders:
+            if localMusic.folderName != nil {
+                Button { localMusic.useDefaultFolder() } label: {
+                    SettingsLabel(icon: "music.note.list", title: "Utiliser tous les dossiers audio",
+                                  subtitle: "Supprime la limite de dossier et analyse la musique de BitChord dans Fichiers")
+                }
+                .foregroundStyle(.primary)
+            }
+        case .filterNonMusic:
+            SettingsToggle(icon: "line.3.horizontal.decrease.circle", title: "Filtrer l'audio non musical",
+                           subtitle: "Masque les extraits de moins de 30 secondes, les fichiers WAV, les notes vocales, les enregistrements et les sons système",
+                           isOn: Binding(get: { localMusic.filterNonMusic }, set: { localMusic.filterNonMusic = $0 }))
         case .imageCache:
             Button {
                 URLCache.shared.removeAllCachedResponses()

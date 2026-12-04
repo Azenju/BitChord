@@ -178,6 +178,12 @@ struct LibraryView: View {
 
     private var linkList: some View {
         VStack(spacing: 0) {
+            // The audio files on the phone (local:all).
+            NavigationLink { LocalMusicView() } label: {
+                linkRow(LibraryLink(id: "local-all", title: "Musique locale", icon: "folder.fill", songs: []))
+            }
+            .buttonStyle(.plain)
+            Divider().overlay(Theme.outline).padding(.leading, Theme.gutter + 24 + 16)
             ForEach(Array(links.enumerated()), id: \.element.id) { index, link in
                 NavigationLink { SongListView(title: link.title, songs: link.songs) } label: { linkRow(link) }
                     .buttonStyle(.plain)

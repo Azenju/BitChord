@@ -71,7 +71,7 @@ struct ListenTogetherView: View {
             }
             if sheet == nil, let message = failure ?? party.error {
                 Text(message)
-                    .font(Theme.bodyMedium)
+                    .font(Typo.bodyMedium)
                     .foregroundStyle(Theme.accentRed)
                     .listRowBackground(Color.clear)
             }
@@ -230,9 +230,9 @@ struct ListenTogetherView: View {
             if party.isHost {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Taille de la session").font(Theme.bodyLarge)
+                        Text("Taille de la session").font(Typo.bodyLarge)
                         Text("Vous seul pouvez modifier la capacité ou retirer des auditeurs")
-                            .font(Theme.bodyMedium)
+                            .font(Typo.bodyMedium)
                             .foregroundStyle(Theme.onSurfaceVariant)
                     }
                     Spacer()
@@ -425,7 +425,7 @@ private struct PartyStepper: View {
                 .disabled(value <= lower)
                 .frame(width: 36)
             Text("\(value)")
-                .font(Theme.titleMedium)
+                .font(Typo.titleMedium)
                 .monospacedDigit()
                 .frame(width: 28)
             Button("+") { set(value + 1) }
@@ -473,7 +473,7 @@ private struct PartyBadge: View {
 
     var body: some View {
         Text(text)
-            .font(Theme.labelMedium)
+            .font(Typo.labelMedium)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(Theme.surfaceVariant, in: Capsule())
@@ -493,14 +493,14 @@ struct PartyMemberRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(member.displayName)
-                        .font(Theme.bodyLarge)
+                        .font(Typo.bodyLarge)
                         .foregroundStyle(Theme.onBackground)
                         .lineLimit(1)
                     if isYou { PartyBadge(text: "Vous") }
                 }
                 if !member.connected {
                     Text("Absent — sa place est gardée")
-                        .font(Theme.bodyMedium)
+                        .font(Typo.bodyMedium)
                         .foregroundStyle(Theme.onSurfaceVariant)
                 }
             }
@@ -566,7 +566,7 @@ private struct PartyLanding: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 12)
             Text("Parce que la musique sonne mieux à plusieurs. Invitez vos amis à écouter et à ajouter des titres en temps réel, où qu'ils soient.")
-                .font(Theme.bodyLarge)
+                .font(Typo.bodyLarge)
                 .foregroundStyle(Theme.onSurfaceVariant)
                 .multilineTextAlignment(.center)
                 .padding(.top, 10)
@@ -621,7 +621,7 @@ private struct SheetHeader: View {
                 .multilineTextAlignment(.center)
             if let subtitle {
                 Text(subtitle)
-                    .font(Theme.bodyMedium)
+                    .font(Typo.bodyMedium)
                     .foregroundStyle(Theme.onSurfaceVariant)
                     .multilineTextAlignment(.center)
             }
@@ -635,7 +635,7 @@ private struct SheetError: View {
     var body: some View {
         if let message, !message.isEmpty {
             Text(message)
-                .font(Theme.bodyMedium)
+                .font(Typo.bodyMedium)
                 .foregroundStyle(Theme.accentRed)
                 .multilineTextAlignment(.center)
         }
@@ -652,7 +652,7 @@ private struct NicknameRow: View {
         HStack(spacing: 12) {
             PartyFace(name: nickname, url: avatar?.absoluteString, size: 40)
             TextField("Pseudo pour cette session", text: $nickname)
-                .font(Theme.bodyLarge)
+                .font(Typo.bodyLarge)
                 .padding(.horizontal, 18)
                 .frame(height: 48)
                 .background(Theme.surfaceVariant, in: Capsule())
@@ -679,9 +679,9 @@ private struct CreatePartySheet: View {
                 NicknameRow(avatar: avatar, nickname: $nickname, enabled: enabled)
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Taille de la session").font(Theme.bodyLarge)
+                        Text("Taille de la session").font(Typo.bodyLarge)
                         Text("Choisissez de 2 à 10 auditeurs")
-                            .font(Theme.bodyMedium)
+                            .font(Typo.bodyMedium)
                             .foregroundStyle(Theme.onSurfaceVariant)
                     }
                     Spacer()
@@ -821,7 +821,7 @@ private struct JoinConfirmSheet: View {
                     HStack(spacing: 6) {
                         Image(systemName: "person.fill").foregroundStyle(Theme.primary)
                         Text("À l'écoute · \(preview.memberCount) sur \(preview.maxMembers)")
-                            .font(Theme.bodyMedium)
+                            .font(Typo.bodyMedium)
                             .foregroundStyle(Theme.onSurfaceVariant)
                     }
                 }
@@ -868,7 +868,7 @@ private struct InviteSheet: View {
                         Text("Scanner le code QR")
                             .font(.system(size: 17, weight: .semibold))
                         Text("Vos amis peuvent le scanner pour rejoindre.")
-                            .font(Theme.bodyMedium)
+                            .font(Typo.bodyMedium)
                             .foregroundStyle(Theme.onSurfaceVariant)
                         Button {
                             UIPasteboard.general.string = code
