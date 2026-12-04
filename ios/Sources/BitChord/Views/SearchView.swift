@@ -252,10 +252,15 @@ struct SearchView: View {
             .onChange(of: model.scrollReset) { reader.scrollTo("search:top", anchor: .top) }
         }
         .scrollDismissesKeyboard(.immediately)
+        // Nothing to pull when it all fits: the page has nothing to refresh.
+        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(Theme.background)
+        // The title is drawn in the pinned header: the bar's large title,
+        // stretched and collapsed by the scroll under a pinned field, jumped
+        // about and read as a pull to refresh.
         .navigationTitle("Rechercher")
-        .navigationBarTitleDisplayMode(.large)
+        .toolbar(.hidden, for: .navigationBar)
         .browseDestinations()
         .miniPlayerInset()
     }
@@ -264,6 +269,13 @@ struct SearchView: View {
 
     private var header: some View {
         VStack(spacing: 0) {
+            Text("Rechercher")
+                .font(.system(size: 34, weight: .bold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.gutter)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
             SearchField(
                 query: Binding(get: { model.query }, set: { text in
                     // A pasted YouTube link opens what it names, at once.
