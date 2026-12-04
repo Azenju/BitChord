@@ -111,6 +111,8 @@ struct RootView: View {
                     // Tapping the tab in front again goes back to its first page.
                     paths[tab] = NavigationPath()
                 }
+                // Never wider than the screen, whatever its contents ask for.
+                .frame(width: proxy.size.width)
                 // The foot 21pt off the screen's edge; under the keyboard while it is up.
                 .offset(y: safeBottom - (safeBottom > 0 ? NavBarMetrics.footOffset : 12))
             }

@@ -100,6 +100,9 @@ struct BrowseView: View {
         .overlay { LoadingOverlay(isLoading: isLoading, error: error, isEmpty: page == nil) { Task { await load() } } }
         .navigationTitle(isCollection ? (page?.title ?? route.title) : "")
         .navigationBarTitleDisplayMode(isCollection ? .large : .inline)
+        // Over a photo the back button is the chevron alone, as Apple Music's:
+        // the previous page's name would be lost in the picture.
+        .toolbarRole(isArtist || bleedsSleeve ? .editor : .automatic)
         .toolbar {
             if let page, !isCollection {
                 // Search and sort flank the menu on a release, as Apple Music's

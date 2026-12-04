@@ -85,6 +85,9 @@ struct FloatingNavBar: View {
     @ObservedObject private var state = TabBarState.shared
     @Environment(\.colorScheme) private var scheme
     @Namespace private var bar
+    /// Where the finger is along the tabs while it slides over them.
+    @State private var dragX: CGFloat?
+    @State private var hoverIndex: Int?
 
     private var contentColor: Color { scheme == .light ? .black : .white }
     private var indicatorColor: Color { .white.opacity(scheme == .light ? 0.5 : 0.14) }
@@ -123,46 +126,152 @@ struct FloatingNavBar: View {
                     .matchedGeometryEffect(id: "accessory", in: bar)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            HStack(spacing: 0) {
-                ForEach(tabs) { tab in
-                    let selected = tab.id == selection
-                    Button { select(tab) } label: {
-                        VStack(spacing: NavBarMetrics.tabLabelGap) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 21, weight: .medium))
-                                .frame(width: NavBarMetrics.tabIcon, height: NavBarMetrics.tabIcon)
-                                .matchedGeometryEffect(id: "tab-\(tab.id)", in: bar)
-                            Text(tab.label)
-                                .font(.system(size: 10, weight: .medium))
-                                .tracking(0.5)
-                                .lineLimit(1)
-                                .frame(height: 12)
-                        }
-                        .foregroundStyle(contentColor.opacity(selected ? 1 : 0.65))
-                        .padding(.vertical, NavBarMetrics.tabVerticalPadding)
-                        .frame(maxWidth: .infinity)
-                        .background {
-                            if selected {
-                                Capsule(style: .continuous)
-                                    .fill(indicatorColor)
-                                    .matchedGeometryEffect(id: "indicator", in: bar)
-                            }
-                        }
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tab.label)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .animation(.spring(response: 0.38, dampingFraction: 0.72), value: selection)
-            .padding(NavBarMetrics.pillInset)
-            .frame(height: NavBarMetrics.tabRowHeight)
-            .glassCapsule(interactive: true)
-            .matchedGeometryEffect(id: "tabs", in: bar)
+            tabStrip
+                .animation(.spring(response: 0.38, dampingFraction: 0.72), value: selection)
+                .padding(NavBarMetrics.pillInset)
+                .frame(height: NavBarMetrics.tabRowHeight)
+                .glassCapsule(interactive: true)
+                .matchedGeometryEffect(id: "tabs", in: bar)
         }
         .padding(.horizontal, NavBarMetrics.gutter)
         .animation(.spring(response: 0.4, dampingFraction: 0.86), value: player.current != nil)
+    }
+
+    // MARK: Tabs
+
+    /// The tabs and their selection. Pressed and slid along, the selection
+    /// lifts into a glass lens that follows the finger, magnifying the tab
+    /// under it, and the tab it is let go over opens (iOS 26's tab bar).
+    private var tabStrip: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+            let slot = width / CGFloat(max(tabs.count, 1))
+            let center = lensCenter(slot: slot, width: width)
+            ZStack(alignment: .topLeading) {
+                Capsule(style: .continuous)
+                    .fill(indicatorColor)
+                    .frame(width: slot, height: height)
+                    .offset(x: center - slot / 2)
+                    .opacity(dragX == nil ? 1 : 0)
+                HStack(spacing: 0) {
+                    ForEach(tabs) { tab in
+                        Button { select(tab) } label: {
+                            tabLabel(tab, matched: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(tab.label)
+                        .accessibilityAddTraits(tab.id == selection ? .isSelected : [])
+                    }
+                }
+                .frame(width: width, height: height)
+                if dragX != nil {
+                    lens(slot: slot, width: width, height: height, center: center)
+                }
+            }
+            .frame(width: width, height: height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(tabDrag(slot: slot, width: width))
+        }
+    }
+
+    /// One tab: its glyph over its name, bright when it is the one picked.
+    private func tabLabel(_ tab: NavTab, matched: Bool) -> some View {
+        let lit = tab.id == litTab
+        let glyph = Image(systemName: tab.systemImage)
+            .font(.system(size: 21, weight: .medium))
+            .frame(width: NavBarMetrics.tabIcon, height: NavBarMetrics.tabIcon)
+        return VStack(spacing: NavBarMetrics.tabLabelGap) {
+            // Only the real row folds into the collapsed bar; the lens's copy doesn't.
+            if matched {
+                glyph.matchedGeometryEffect(id: "tab-\(tab.id)", in: bar)
+            } else {
+                glyph
+            }
+            Text(tab.label)
+                .font(.system(size: 10, weight: .medium))
+                .tracking(0.5)
+                .lineLimit(1)
+                .frame(height: 12)
+        }
+        .foregroundStyle(contentColor.opacity(lit ? 1 : 0.65))
+        .padding(.vertical, NavBarMetrics.tabVerticalPadding)
+        .frame(maxWidth: .infinity)
+        .contentShape(Capsule())
+    }
+
+    /// The glass lens: a little larger than a tab, the tabs under it magnified.
+    private func lens(slot: CGFloat, width: CGFloat, height: CGFloat, center: CGFloat) -> some View {
+        let lensWidth = slot * 1.14
+        let lensHeight = height * 1.2
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: lensWidth, height: lensHeight)
+                .glass(Capsule(style: .continuous), tint: .white.opacity(0.06))
+                .position(x: center, y: height / 2)
+            HStack(spacing: 0) {
+                ForEach(tabs) { tab in tabLabel(tab, matched: false) }
+            }
+            .frame(width: width, height: height)
+            .scaleEffect(1.2, anchor: UnitPoint(x: center / max(width, 1), y: 0.5))
+            .mask {
+                Capsule(style: .continuous)
+                    .frame(width: lensWidth, height: lensHeight)
+                    .position(x: center, y: height / 2)
+            }
+            Capsule(style: .continuous)
+                .strokeBorder(.white.opacity(0.35), lineWidth: 0.75)
+                .frame(width: lensWidth, height: lensHeight)
+                .position(x: center, y: height / 2)
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .transition(.scale(scale: 0.85).combined(with: .opacity))
+    }
+
+    /// The tab shown as picked: the one under the finger while sliding.
+    private var litTab: RootView.TabID {
+        if let hoverIndex, tabs.indices.contains(hoverIndex) { return tabs[hoverIndex].id }
+        return selection
+    }
+
+    private func lensCenter(slot: CGFloat, width: CGFloat) -> CGFloat {
+        if let dragX {
+            return min(max(dragX, slot / 2), max(width - slot / 2, slot / 2))
+        }
+        let index = tabs.firstIndex { $0.id == selection } ?? 0
+        return slot * (CGFloat(index) + 0.5)
+    }
+
+    private func tabIndex(at x: CGFloat, slot: CGFloat) -> Int {
+        guard slot > 0 else { return 0 }
+        return min(max(Int(x / slot), 0), tabs.count - 1)
+    }
+
+    private func tabDrag(slot: CGFloat, width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .local)
+            .onChanged { value in
+                let x = min(max(value.location.x, 0), width)
+                let index = tabIndex(at: x, slot: slot)
+                if dragX == nil {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    hoverIndex = index
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { dragX = x }
+                } else {
+                    if index != hoverIndex { UISelectionFeedbackGenerator().selectionChanged() }
+                    hoverIndex = index
+                    dragX = x
+                }
+            }
+            .onEnded { value in
+                let index = tabIndex(at: min(max(value.location.x, 0), width), slot: slot)
+                let picked = tabs[index].id
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
+                    dragX = nil
+                    hoverIndex = nil
+                    selection = picked
+                }
+            }
     }
 
     // MARK: Collapsed
@@ -249,7 +358,7 @@ struct GlassNowPlaying: View {
                     FadingLine(text: song.artist, font: .system(size: 12), tracking: 0.35,
                                color: contentColor.opacity(0.7))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 Group {
                     if player.isLoading {
                         ProgressView()
@@ -336,8 +445,9 @@ struct FadingLine: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             label
+            // minWidth 0: a long title must not widen the row past what it is offered.
             label
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 .mask {
                     HStack(spacing: 0) {
