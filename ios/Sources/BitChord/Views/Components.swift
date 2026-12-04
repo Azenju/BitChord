@@ -154,6 +154,8 @@ extension View {
         navigationDestination(for: BrowseRoute.self) { route in
             if route.browseId == MoodGenrePlaylistsView.browseId, let params = route.params {
                 MoodGenrePlaylistsView(title: route.title, params: params)
+            } else if route.browseId.hasPrefix(ShelfGridView.routePrefix) {
+                ShelfGridView(title: route.title, items: ShelfGridView.shelf(for: route.browseId)?.items ?? [])
             } else {
                 BrowseView(route: route)
             }

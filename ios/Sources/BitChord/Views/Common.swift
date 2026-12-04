@@ -392,6 +392,11 @@ struct ShelfSection: View {
     let shelf: HomeShelf
     /// The first shelf, titled "Recents", is drawn as rows whatever it holds.
     var index = 1
+    /// Cards shown before Tout afficher takes over (an artist's rows stop at five).
+    var maxItems: Int? = nil
+
+    private var capped: Bool { maxItems.map { shelf.items.count > $0 } ?? false }
+    private var visibleItems: [ShelfItem] { maxItems.map { Array(shelf.items.prefix($0)) } ?? shelf.items }
 
     private var asRows: Bool {
         shelf.layout == .list
@@ -400,7 +405,8 @@ struct ShelfSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: shelf.title, subtitle: shelf.strapline)
+            SectionHeader(title: shelf.title, subtitle: shelf.strapline,
+                          showAll: capped ? { ShelfGridView.open(shelf) } : nil)
             if asRows {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
@@ -420,7 +426,7 @@ struct ShelfSection: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(shelf.items) { item in
+                        ForEach(visibleItems) { item in
                             ShelfItemButton(item: item) {
                                 if shelf.layout == .video { VideoShelfCard(item: item) } else { ShelfCard(item: item) }
                             }
@@ -745,5 +751,55 @@ struct SongListSkeleton: View {
         VStack(spacing: 0) {
             ForEach(0..<count, id: \.self) { SongRowSkeleton(index: $0, circular: circular) }
         }
+    }
+}
+
+/// Every card of a shelf as a grid (ArtistShelfGridPage), behind Tout afficher.
+/// The shelf is held here by a token the route carries, since it is already in hand.
+struct ShelfGridView: View {
+    static let routePrefix = "shelf:"
+    @MainActor private static var shelves: [String: HomeShelf] = [:]
+
+    @MainActor static func open(_ shelf: HomeShelf) {
+        let token = routePrefix + shelf.id.uuidString
+        shelves[token] = shelf
+        Navigator.shared.open(BrowseRoute(browseId: token, title: shelf.title))
+    }
+
+    @MainActor static func shelf(for token: String) -> HomeShelf? { shelves[token] }
+
+    let title: String
+    let items: [ShelfItem]
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            ShelfGrid(items: items, width: width)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .background(Theme.background)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
+        .miniPlayerInset()
+    }
+}
+
+/// Cards in as many columns as fit at 140pt or wider (libraryGrid).
+struct ShelfGrid: View {
+    let items: [ShelfItem]
+    let width: CGFloat
+
+    var body: some View {
+        let grid = Theme.libraryGrid(max(width - Theme.gutter * 2, 1))
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(grid.cardWidth), spacing: Theme.libraryGridSpacing, alignment: .top),
+                                 count: grid.columns),
+                  alignment: .leading, spacing: 20) {
+            ForEach(items) { item in
+                ShelfItemButton(item: item) { ShelfCard(item: item, size: grid.cardWidth) }
+            }
+        }
+        .padding(.horizontal, Theme.gutter)
     }
 }

@@ -34,6 +34,9 @@ struct BrowseView: View {
     private var isAlbum: Bool { route.browseId.hasPrefix("MPRE") }
     /// Library and mood pages are lists of cards, with no release header.
     private var isCollection: Bool { route.browseId.hasPrefix("FE") }
+    private var isLibraryFeed: Bool {
+        route.browseId.hasPrefix("FEmusic_liked") || route.browseId.hasPrefix("FEmusic_library")
+    }
 
     var body: some View {
         ScrollView {
@@ -53,9 +56,21 @@ struct BrowseView: View {
                             .padding(.bottom, 12)
                     }
                     songs(page)
-                    ForEach(page.shelves) { ShelfSection(shelf: $0) }
-                    if isArtist, let about = page.about, !about.isEmpty {
-                        AboutBlurb(title: "À propos de l'artiste", text: about, tint: palette.accent)
+                    if isLibraryFeed {
+                        // A library feed opened in full is a grid of its cards.
+                        ForEach(page.shelves) { shelf in
+                            if page.shelves.count > 1 { SectionHeader(title: shelf.title) }
+                            ShelfGrid(items: shelf.items, width: viewport.width)
+                                .padding(.bottom, 20)
+                        }
+                    } else {
+                        // An artist's rows stop at five, the rest behind Tout afficher.
+                        ForEach(page.shelves) { ShelfSection(shelf: $0, maxItems: isArtist ? 5 : nil) }
+                    }
+                    // The counts close the section, so a page with no blurb still gets it for them.
+                    if isArtist, page.about?.isEmpty == false || page.subscriberCountText != nil || page.monthlyListeners != nil {
+                        AboutBlurb(title: "À propos de l'artiste", text: page.about ?? "", tint: palette.accent,
+                                   subscribers: page.subscriberCountText, listeners: page.monthlyListeners)
                             .padding(.top, 28)
                     }
                 }
@@ -836,6 +851,8 @@ private struct AboutBlurb: View {
     let title: String
     let text: String
     let tint: Color
+    var subscribers: String? = nil
+    var listeners: String? = nil
     @State private var expanded = false
     @State private var fullHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
@@ -848,6 +865,41 @@ private struct AboutBlurb: View {
                 .font(Typo.titleMedium)
                 .padding(.top, 2)
                 .padding(.bottom, 6)
+            if !text.isEmpty { blurb }
+            if subscribers != nil || listeners != nil {
+                // Only the number is kept, the label said again in the app's own words.
+                VStack(alignment: .leading, spacing: 6) {
+                    if let subscribers {
+                        StatChip(systemImage: "person.fill", text: "\(Self.number(subscribers)) abonnés")
+                    }
+                    if let listeners {
+                        StatChip(systemImage: "waveform", text: "\(Self.number(listeners)) auditeurs mensuels")
+                    }
+                }
+                .padding(.top, text.isEmpty ? 4 : 12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.gutter + 6)
+    }
+
+    /// "1.2M subscribers" → "1.2M", "1,2 M d'abonnés" → "1,2 M": YouTube's
+    /// own count with its unit, before its words.
+    static func number(_ text: String) -> String {
+        let units: Set<String> = ["k", "K", "M", "Md", "Mrd", "B", "G", "Mio", "Mio."]
+        var kept: [Substring] = []
+        for token in text.split(separator: " ") {
+            if token.contains(where: \.isNumber) || (!kept.isEmpty && units.contains(String(token))) {
+                kept.append(token)
+            } else {
+                break
+            }
+        }
+        return kept.isEmpty ? text : kept.joined(separator: " ")
+    }
+
+    @ViewBuilder private var blurb: some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text(text)
                 .font(Typo.bodyLarge.weight(.medium))
                 .foregroundStyle(.white.opacity(0.62))
@@ -872,8 +924,23 @@ private struct AboutBlurb: View {
                 .padding(.vertical, 4)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Theme.gutter + 6)
+    }
+}
+
+/// One of the artist's counts, on a frosted capsule (StatChip).
+private struct StatChip: View {
+    let systemImage: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage).font(.system(size: 12, weight: .semibold))
+            Text(text).font(Typo.labelMedium)
+        }
+        .foregroundStyle(.white.opacity(0.62))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .glassCapsule()
     }
 }
 

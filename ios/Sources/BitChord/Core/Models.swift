@@ -90,6 +90,9 @@ struct BrowsePage {
     var suggested: [Song] = []
     /// The token for the playlist's next hundred rows.
     var continuation: String? = nil
+    /// An artist's "1,2 M abonnés" and "3,4 M auditeurs mensuels", as YouTube words them.
+    var subscriberCountText: String? = nil
+    var monthlyListeners: String? = nil
 }
 
 /// One page of a playlist's own rows and of its suggestions (PlaylistShelfPage).

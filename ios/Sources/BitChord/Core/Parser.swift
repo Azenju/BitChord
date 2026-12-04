@@ -546,7 +546,29 @@ enum Parser {
         return BrowsePage(title: title, subtitle: subtitle, thumbnailURL: thumbnail, songs: pageSongs, shelves: shelves,
                           credit: credit, meta: meta, about: about,
                           playlistId: playlistId, isEditable: editable, subscribed: subscribed,
-                          suggested: playlist?.suggested ?? [], continuation: playlist?.continuation)
+                          suggested: playlist?.suggested ?? [], continuation: playlist?.continuation,
+                          subscriberCountText: subscriberCount(root), monthlyListeners: monthlyListeners(root))
+    }
+
+    private static func firstRun(_ text: JSON?) -> String? {
+        guard let text else { return nil }
+        let value = text.a("runs").first?.s("text") ?? text.s("simpleText")
+        return value?.isEmpty == false ? value : nil
+    }
+
+    /// "1.2M subscribers", off the artist's header (subscriberCount).
+    static func subscriberCount(_ root: JSON) -> String? {
+        guard let immersive = JSONWalk.collect(root, "musicImmersiveHeaderRenderer").first else { return nil }
+        let button2 = immersive.o("subscriptionButton2")?.o("subscribeButtonRenderer")
+        let button1 = immersive.o("subscriptionButton")?.o("subscribeButtonRenderer")
+        return firstRun(button2?.o("subscriberCountWithSubscribeText"))
+            ?? firstRun(button1?.o("longSubscriberCountText"))
+            ?? firstRun(button1?.o("shortSubscriberCountText"))
+    }
+
+    /// "3.4M monthly listeners", off the same header.
+    static func monthlyListeners(_ root: JSON) -> String? {
+        firstRun(JSONWalk.collect(root, "musicImmersiveHeaderRenderer").first?.o("monthlyListenerCount"))
     }
 
     /// A playlist page's own track list, scoped rather than walked, and the
