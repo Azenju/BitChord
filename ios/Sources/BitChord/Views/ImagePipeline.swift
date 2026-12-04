@@ -124,6 +124,8 @@ private struct ImageLoadFailed: Error {}
 /// AsyncImage, through ImagePipeline: a picture already in memory is there on
 /// the first frame (no flash when a row comes back into view), and nothing is
 /// decoded on the main thread.
+/// `content` must draw something for every phase (a `Color.clear` at least):
+/// the loading task hangs off it, and a view that is not there never starts it.
 struct CachedAsyncImage<Content: View>: View {
     private let url: URL?
     private let blur: CGFloat

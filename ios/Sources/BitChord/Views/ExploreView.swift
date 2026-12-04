@@ -154,6 +154,10 @@ struct MoodGenreSleeve: View {
                                     .frame(width: artWidth, height: geometry.size.height)
                                     .clipped()
                                     .modifier(Duotone(shadow: tone.shadow, highlight: tone.highlight))
+                            } else {
+                                // Something must be on screen while the cover comes:
+                                // a view that is not there never starts its loading task.
+                                Color.clear
                             }
                         }
                     }
