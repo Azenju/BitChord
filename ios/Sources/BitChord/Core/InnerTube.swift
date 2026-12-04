@@ -475,6 +475,40 @@ final class InnerTube: @unchecked Sendable {
         ]])
     }
 
+    /// Saves a new running order, sent as the fewest moves from `current` to
+    /// `target` (set-video-ids), fifty to a request (reorderPlaylist).
+    func reorderPlaylist(_ playlistId: String, current: [String], target: [String]) async throws {
+        let moves = PlaylistOrder.moves(current: current, target: target)
+        var start = 0
+        while start < moves.count {
+            let batch = moves[start..<min(start + 50, moves.count)]
+            try await editPlaylist(playlistId, actions: batch.map { move -> [String: Any] in
+                var action: [String: Any] = ["action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": move.setVideoId]
+                if let before = move.before { action["movedSetVideoIdSuccessor"] = before }
+                return action
+            })
+            start += 50
+        }
+    }
+
+    /// Every entry of a playlist as YouTube has it now, all its pages followed
+    /// (playlistEntries): what the reorder page starts from.
+    func playlistEntries(_ route: BrowseRoute) async throws -> [Song] {
+        let first = try await page(route)
+        var songs = first.songs
+        var seen = Set(songs.map { $0.setVideoId ?? $0.videoId })
+        var token = first.continuation
+        var pages = 0
+        while let next = token, pages < 60 {
+            pages += 1
+            let more = try await pageContinuation(next, fallbackArtist: first.credit, fallbackThumbnail: first.thumbnailURL)
+            let added = more.songs.filter { seen.insert($0.setVideoId ?? $0.videoId).inserted }
+            songs += added
+            token = added.isEmpty ? nil : more.continuation
+        }
+        return songs
+    }
+
     func renamePlaylist(_ playlistId: String, title: String) async throws {
         try await editPlaylist(playlistId, actions: [["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title]])
     }

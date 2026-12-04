@@ -699,5 +699,22 @@ check(ReplayYear.yearShown(DateComponents(calendar: Calendar(identifier: .gregor
                               calendar: Calendar(identifier: .gregorian)) == nil,
       "replay year: only offered in December")
 
+// Playlist order
+let plBefore = ["a", "b", "c", "d", "e"]
+check(PlaylistOrder.moves(current: plBefore, target: plBefore).isEmpty, "playlist order: nothing changed, nothing sent")
+let plOneDrag = ["a", "d", "b", "c", "e"]
+let plOneMoves = PlaylistOrder.moves(current: plBefore, target: plOneDrag)
+check(plOneMoves == [PlaylistMove(setVideoId: "d", before: "b")], "playlist order: one drag is one move")
+let plToEnd = ["b", "c", "d", "e", "a"]
+check(PlaylistOrder.moves(current: plBefore, target: plToEnd) == [PlaylistMove(setVideoId: "a", before: nil)],
+      "playlist order: to the end moves before nothing")
+let plReversed = Array(plBefore.reversed())
+check(PlaylistOrder.apply(PlaylistOrder.moves(current: plBefore, target: plReversed), to: plBefore) == plReversed
+      && PlaylistOrder.apply(PlaylistOrder.moves(current: plBefore, target: plOneDrag), to: plBefore) == plOneDrag,
+      "playlist order: the moves land on the target")
+check(PlaylistOrder.moves(current: plBefore, target: ["a", "b", "c", "d"]).isEmpty
+      && PlaylistOrder.moves(current: ["a", "a"], target: ["a", "a"]).isEmpty,
+      "playlist order: a list that changed underneath is left alone")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

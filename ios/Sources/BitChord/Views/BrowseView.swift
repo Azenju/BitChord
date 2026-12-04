@@ -13,6 +13,7 @@ struct BrowseView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
+    @State private var reordering = false
     @State private var saved: Bool?
     @State private var subscribed: Bool?
     @ObservedObject private var account = AccountStore.shared
@@ -133,6 +134,14 @@ struct BrowseView: View {
         .confirmationDialog("Supprimer cette playlist de ton compte ?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Supprimer", role: .destructive) { deletePlaylist() }
         }
+        .fullScreenCover(isPresented: $reordering) {
+            ReorderPlaylistView(route: route, title: page?.title ?? route.title, palette: palette) { songs in
+                // In the new order straight away, rather than after a re-fetch
+                // the feed may still answer with the old one.
+                page?.songs = songs
+                page?.continuation = nil
+            }
+        }
         .task(id: route) { if page == nil { await load() } }
         .task(id: SignatureLookup(title: page?.title, settled: page != nil, enabled: signaturesOn, base: signaturesBase)) {
             await lookUpSignature()
@@ -169,6 +178,11 @@ struct BrowseView: View {
             if account.isSignedIn && page.isEditable {
                 Section {
                     Button { newName = page.title; renaming = true } label: { Label("Renommer", systemImage: "pencil") }
+                    if page.songs.count > 1 {
+                        Button { reordering = true } label: {
+                            Label("Réorganiser les titres", systemImage: "arrow.up.arrow.down")
+                        }
+                    }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer la playlist", systemImage: "trash") }
                 }
             }
