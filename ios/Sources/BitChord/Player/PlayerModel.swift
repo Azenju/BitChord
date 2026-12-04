@@ -387,6 +387,16 @@ final class PlayerModel: ObservableObject {
         Task { await InnerTube.shared.pingStats(watchtime, cpn: report.cpn, watchedSeconds: seconds, final: true) }
     }
 
+    /// Several entries out of the queue at once (QueueSelectionBar's Remove); never the one playing.
+    func removeFromQueue(offsets: [Int]) {
+        guard !refusedByHost else { return }
+        defer { localIntent() }
+        for offset in Set(offsets).sorted(by: >) where queue.indices.contains(offset) && offset != index {
+            queue.remove(at: offset)
+            if offset < index { index -= 1 }
+        }
+    }
+
     func removeFromQueue(at offset: Int) {
         guard !refusedByHost else { return }
         defer { localIntent() }

@@ -731,6 +731,9 @@ private struct QueuePanel: View {
     @ObservedObject private var account = AccountStore.shared
     @AppStorage(QueuePrefs.showHistoryKey) private var showHistory = false
     @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
+    /// Picking several rows at once (QueueSelectionState), by their place in the queue.
+    @State private var selecting = false
+    @State private var selected: Set<Int> = []
 
     /// A group's songs go to a playlist at once (QueueAddAllButton), for a signed-in account.
     private var canAddAll: Bool { account.isSignedIn }
@@ -755,12 +758,10 @@ private struct QueuePanel: View {
 
     var body: some View {
         let groups = self.groups
+        let history = showHistory ? player.history : []
+        let selectable = history + player.upNext
         VStack(alignment: .leading, spacing: 4) {
-            Text("File d'attente")
-                .font(Typo.titleLarge)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-            let history = showHistory ? player.history : []
+            header(selectable)
             List {
                 if !history.isEmpty {
                     Section {
@@ -818,10 +819,127 @@ private struct QueuePanel: View {
                 .init(color: .black, location: 0.94),
                 .init(color: .clear, location: 1),
             ], startPoint: .top, endPoint: .bottom))
+            if selecting {
+                selectionBar(selectable)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: selecting)
+        // Entries that left the queue leave the selection too.
+        .onChange(of: player.queue.count) {
+            let valid = Set(selectable.map(\.offset))
+            selected = selected.intersection(valid)
         }
     }
 
-    private func rows(_ entries: [(offset: Int, element: Song)], movable: Bool = true) -> some View {
+    private func header(_ selectable: [(offset: Int, element: Song)]) -> some View {
+        let title: String = selecting ? "Sélection : \(selected.count)" : "File d'attente"
+        return HStack(spacing: 4) {
+            Text(title)
+                .font(Typo.titleLarge)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if selecting {
+                Button("Tout sélectionner") { selected = Set(selectable.map(\.offset)) }
+                    .font(Typo.labelLarge)
+                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+                    .disabled(selectable.isEmpty)
+                    .padding(.horizontal, 8)
+                Button { closeSelection() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Quitter la sélection")
+            } else if !selectable.isEmpty {
+                Button {
+                    selected = []
+                    selecting = true
+                } label: {
+                    Text("Sélectionner")
+                        .font(Typo.titleMedium)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(minHeight: 36)
+        .padding(.horizontal, 12)
+    }
+
+    private func closeSelection() {
+        selecting = false
+        selected = []
+    }
+
+    /// Add the picked rows to a playlist, or take them out of the queue (QueueSelectionBar).
+    private func selectionBar(_ selectable: [(offset: Int, element: Song)]) -> some View {
+        let picked = selectable.filter { selected.contains($0.offset) }
+        let enabled = !picked.isEmpty
+        return HStack(spacing: 0) {
+            if canAddAll {
+                bulkButton("plus", label: "Playlist", enabled: enabled) {
+                    Navigator.shared.playlistTarget = .init(songs: picked.map(\.element), fromPlayer: true)
+                    closeSelection()
+                }
+            }
+            bulkButton("trash", label: "Retirer", enabled: enabled) {
+                let offsets = picked.map(\.offset)
+                withAnimation { player.removeFromQueue(offsets: offsets) }
+                closeSelection()
+            }
+        }
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func bulkButton(_ icon: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                Text(label).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.38)
+    }
+
+    @ViewBuilder private func rows(_ entries: [(offset: Int, element: Song)], movable: Bool = true) -> some View {
+        if selecting {
+            ForEach(entries, id: \.offset) { entry in
+                let checked = selected.contains(entry.offset)
+                QueueRow(song: entry.element, draggable: false, checked: checked)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        if checked { selected.remove(entry.offset) } else { selected.insert(entry.offset) }
+                    }
+            }
+        } else {
+            playingRows(entries, movable: movable)
+        }
+    }
+
+    private func playingRows(_ entries: [(offset: Int, element: Song)], movable: Bool) -> some View {
         ForEach(entries, id: \.offset) { entry in
             QueueRow(song: entry.element, draggable: movable)
                 .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
@@ -908,9 +1026,17 @@ private struct QueuePanel: View {
 private struct QueueRow: View {
     let song: Song
     var draggable = true
+    /// Set while picking rows: the tick at the front, and a lit row when picked.
+    var checked: Bool? = nil
 
     var body: some View {
         HStack(spacing: 12) {
+            if let checked {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(checked ? Color.white : Color.white.opacity(0.45))
+                    .frame(width: 28)
+            }
             Artwork(url: song.thumbnailURL, cornerRadius: 6)
                 .frame(width: VideoThumbnails.width(song.isVideo, height: 44), height: 44)
             VStack(alignment: .leading, spacing: 1) {
@@ -933,6 +1059,8 @@ private struct QueueRow: View {
             }
         }
         .padding(.vertical, 6)
+        .background(checked == true ? Color.white.opacity(0.06) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
