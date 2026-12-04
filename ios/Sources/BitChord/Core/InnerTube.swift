@@ -303,6 +303,18 @@ final class InnerTube: @unchecked Sendable {
         Parser.moods(try await browse("FEmusic_moods_and_genres"))
     }
 
+    /// A playlist's next hundred rows, and any suggestions that came with them.
+    func pageContinuation(_ token: String, fallbackArtist: String? = nil, fallbackThumbnail: URL? = nil) async throws -> PlaylistShelfPage {
+        let json = try await post(
+            "browse",
+            query: [("ctoken", token), ("continuation", token), ("type", "next")],
+            extra: ["continuation": token]
+        )
+        return Parser.playlistShelf(json, fallbackArtist: fallbackArtist, fallbackThumbnail: fallbackThumbnail)
+            ?? PlaylistShelfPage(songs: Parser.songs(json, fallbackArtist: fallbackArtist, fallbackThumbnail: fallbackThumbnail),
+                                 suggested: [], continuation: nil)
+    }
+
     func page(_ route: BrowseRoute) async throws -> BrowsePage {
         Parser.page(try await browse(route.browseId, params: route.params), fallbackTitle: route.title)
     }

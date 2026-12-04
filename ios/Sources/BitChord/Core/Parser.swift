@@ -514,11 +514,18 @@ enum Parser {
         }
 
         // Songs come from the page's track lists, not from inside its carousels.
-        let lists = JSONWalk.collectAny(root, ["musicShelfRenderer", "musicPlaylistShelfRenderer"])
+        // A playlist's own list is read apart from its Suggestions shelf.
+        let playlist = playlistShelf(root, fallbackArtist: strapline, fallbackThumbnail: thumbnail)
         var seen = Set<String>()
-        let pageSongs: [Song] = lists.flatMap { (entry: (String, JSON)) -> [Song] in
-            Parser.songs(entry.1, fallbackArtist: strapline, fallbackThumbnail: thumbnail)
-        }.filter { seen.insert($0.videoId).inserted }
+        let pageSongs: [Song]
+        if let playlist {
+            pageSongs = playlist.songs
+        } else {
+            let lists = JSONWalk.collectAny(root, ["musicShelfRenderer", "musicPlaylistShelfRenderer"])
+            pageSongs = lists.flatMap { (entry: (String, JSON)) -> [Song] in
+                Parser.songs(entry.1, fallbackArtist: strapline, fallbackThumbnail: thumbnail)
+            }.filter { seen.insert($0.videoId).inserted }
+        }
 
         let shelves = JSONWalk.collectAny(root, ["musicCarouselShelfRenderer", "gridRenderer"])
             .compactMap { (entry: (String, JSON)) -> HomeShelf? in
@@ -538,7 +545,37 @@ enum Parser {
 
         return BrowsePage(title: title, subtitle: subtitle, thumbnailURL: thumbnail, songs: pageSongs, shelves: shelves,
                           credit: credit, meta: meta, about: about,
-                          playlistId: playlistId, isEditable: editable, subscribed: subscribed)
+                          playlistId: playlistId, isEditable: editable, subscribed: subscribed,
+                          suggested: playlist?.suggested ?? [], continuation: playlist?.continuation)
+    }
+
+    /// A playlist page's own track list, scoped rather than walked, and the
+    /// "Suggestions" shelf YouTube adds under an owned one (parsePlaylistShelf).
+    /// The scope is the page's secondary column, or a continuation's contents:
+    /// a later page arrives either as `musicPlaylistShelfContinuation` or as an
+    /// appended action, and the suggestions as a plain shelf beside it. Nil off
+    /// a page with nothing playlist-shaped (an album), so callers walk instead.
+    static func playlistShelf(_ root: JSON, fallbackArtist: String? = nil, fallbackThumbnail: URL? = nil) -> PlaylistShelfPage? {
+        let appended = root.a("onResponseReceivedActions").lazy.compactMap { $0.o("appendContinuationItemsAction") }.first
+        let contents = root.o("continuationContents")
+        guard let scope = contents ?? appended
+                ?? root.o("contents")?.o("twoColumnBrowseResultsRenderer")?.o("secondaryContents") else { return nil }
+        let playlistScope = scope.o("musicPlaylistShelfContinuation")
+            ?? (contents == nil ? appended : nil)
+            ?? JSONWalk.collect(scope, "musicPlaylistShelfRenderer").first
+        let suggestionShelves = JSONWalk.collect(scope, "musicShelfRenderer")
+            .filter { $0.o("title")?.runsText == "Suggestions" }
+        if playlistScope == nil && suggestionShelves.isEmpty { return nil }
+        let songs = playlistScope.map { Parser.songs($0, fallbackArtist: fallbackArtist, fallbackThumbnail: fallbackThumbnail) } ?? []
+        let known = Set(songs.map(\.videoId))
+        var seen = Set<String>()
+        let suggested = suggestionShelves
+            .flatMap { Parser.songs($0, fallbackArtist: fallbackArtist, fallbackThumbnail: fallbackThumbnail) }
+            .filter { !known.contains($0.videoId) && seen.insert($0.videoId).inserted }
+        // The Suggestions shelf's own token reloads it rather than paging it:
+        // only the playlist's continuation means more real rows.
+        let token = playlistScope.flatMap { continuationToken($0) }
+        return PlaylistShelfPage(songs: songs, suggested: suggested, continuation: token)
     }
 
     // MARK: Moods & genres

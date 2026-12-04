@@ -86,6 +86,17 @@ struct BrowsePage {
     var isEditable = false
     /// An artist page: whether the account is subscribed (nil when unknown).
     var subscribed: Bool? = nil
+    /// What YouTube offers to round an owned playlist out, never folded into `songs`.
+    var suggested: [Song] = []
+    /// The token for the playlist's next hundred rows.
+    var continuation: String? = nil
+}
+
+/// One page of a playlist's own rows and of its suggestions (PlaylistShelfPage).
+struct PlaylistShelfPage {
+    var songs: [Song]
+    var suggested: [Song]
+    var continuation: String?
 }
 
 struct MoodItem: Identifiable, Hashable {

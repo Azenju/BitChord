@@ -357,5 +357,17 @@ check(webSongs.last?.title == "Autre son" && webSongs.last?.artist == "Une chaî
       "youtube search: a lockup row reads")
 check(webSearch.continuation == "NEXT" && SearchFilter.youtube.params == "EgIQAQ==", "youtube search: next page and video filter")
 
+// Playlist shelf: own rows, suggestions apart, continuation
+func plRow(_ id: String, _ title: String) -> String {
+    #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"\#(id)","playlistSetVideoId":"s\#(id)"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"\#(title)"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artiste"}]}}}]}}"#
+}
+let playlistPage = Parser.page(json(#"{"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[\#(plRow("a1", "Un")),\#(plRow("a2", "Deux")),{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"PL2"}}}}]}},{"musicShelfRenderer":{"title":{"runs":[{"text":"Suggestions"}]},"contents":[\#(plRow("s1", "Sugg")),\#(plRow("a1", "Un"))]}}]}}}}}"#), fallbackTitle: "P")
+check(playlistPage.songs.map(\.videoId) == ["a1", "a2"] && playlistPage.suggested.map(\.videoId) == ["s1"] && playlistPage.continuation == "PL2",
+      "playlist: own rows, suggestions apart, next page: \(playlistPage.songs.map(\.videoId)) \(playlistPage.suggested.map(\.videoId)) \(String(describing: playlistPage.continuation))")
+let playlistMore = Parser.playlistShelf(json(#"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[\#(plRow("a3", "Trois")),{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"PL3"}}}}]}}]}"#))
+check(playlistMore?.songs.map(\.videoId) == ["a3"] && playlistMore?.continuation == "PL3", "playlist: an appended page reads as more rows")
+let albumLike = Parser.playlistShelf(json(#"{"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[\#(plRow("t1", "Piste"))]}}]}}}}}"#))
+check(albumLike == nil, "playlist: an album's track shelf is not a playlist")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

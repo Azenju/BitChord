@@ -23,6 +23,12 @@ struct BrowseView: View {
     /// An album's animated cover, or an artist's clip.
     @State private var canvas: CanvasArtwork?
     @State private var viewport = CGSize(width: 390, height: 844)
+    /// The filter box under the header, and what is typed in it (DetailSearchField).
+    @State private var searching = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+    @AppStorage("detail.songSort") private var sortRaw = DetailSongSort.standard.rawValue
+    @State private var loadingMore = false
 
     private var isArtist: Bool { route.browseId.hasPrefix("UC") }
     private var isAlbum: Bool { route.browseId.hasPrefix("MPRE") }
@@ -39,6 +45,7 @@ struct BrowseView: View {
                         artistHeader(page)
                     } else {
                         releaseHeader(page)
+                        if searching { searchField }
                     }
                     // A release's blurb sits above its tracks; an artist's closes the page.
                     if isAlbum, let about = page.about, !about.isEmpty {
@@ -65,6 +72,23 @@ struct BrowseView: View {
         .navigationBarTitleDisplayMode(isCollection ? .large : .inline)
         .toolbar {
             if let page, !isCollection {
+                // Search and sort flank the menu on a release, as Apple Music's
+                // share and "…" do; an artist has no single list to narrow.
+                if !isArtist && !page.songs.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                searching.toggle()
+                                if !searching { query = "" }
+                            }
+                            searchFocused = searching
+                        } label: {
+                            Image(systemName: searching ? "xmark" : "magnifyingglass")
+                        }
+                        .accessibilityLabel(searching ? "Fermer la recherche" : "Rechercher dans cette liste")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { sortMenu }
+                }
                 ToolbarItem(placement: .topBarTrailing) { pageMenu(page) }
             }
         }
@@ -364,6 +388,71 @@ struct BrowseView: View {
         }
     }
 
+    // MARK: Search and sort
+
+    private var sort: DetailSongSort { DetailSongSort(rawValue: sortRaw) ?? .standard }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Trier les morceaux", selection: $sortRaw) {
+                ForEach(DetailSongSort.allCases) { option in
+                    Text(option.label).tag(option.rawValue)
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .accessibilityLabel("Trier les morceaux")
+    }
+
+    /// Live, since the list it narrows is already in hand; clearing and
+    /// closing are the same tap once the box is empty.
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(palette.accent.opacity(0.8))
+            ZStack(alignment: .leading) {
+                if query.isEmpty {
+                    Text("Rechercher dans cette liste")
+                        .font(Typo.bodyLarge)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                TextField("", text: $query)
+                    .font(Typo.bodyLarge)
+                    .foregroundStyle(.white)
+                    .tint(palette.accent)
+                    .focused($searchFocused)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+            }
+            Button {
+                if query.isEmpty {
+                    withAnimation(.easeInOut(duration: 0.2)) { searching = false }
+                } else {
+                    query = ""
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(width: 30, height: 30)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(query.isEmpty ? "Fermer la recherche" : "Effacer la recherche")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 46)
+        .background(Theme.surface.opacity(0.6), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.10), lineWidth: 0.5))
+        .padding(.horizontal, Self.headerGutter)
+        .padding(.bottom, 10)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
     // MARK: Songs
 
     @ViewBuilder private func songs(_ page: BrowsePage) -> some View {
@@ -371,26 +460,107 @@ struct BrowseView: View {
             if isArtist {
                 ArtistTopSongs(songs: Array(page.songs.prefix(20)), source: page.title, tint: palette.accent)
             } else {
+                let matches = DetailSongSort.matching(sort.apply(Array(page.songs.enumerated())), query)
+                let queue = matches.map(\.element)
+                let editable = page.isEditable ? route.browseId : nil
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(page.songs.enumerated()), id: \.offset) { offset, song in
-                        SongRow(song: song, showArtwork: !isAlbum, number: offset + 1,
-                                playlistId: page.isEditable ? route.browseId : nil, rowBackground: palette.base) {
+                    if matches.isEmpty {
+                        MessageState(message: "Rien ne correspond à « \(query) »")
+                    }
+                    ForEach(Array(matches.enumerated()), id: \.element.offset) { position, entry in
+                        let song = entry.element
+                        // The track's place on the release, not in what the filter or a sort left.
+                        SongRow(song: song, showArtwork: !isAlbum, number: entry.offset + 1,
+                                playlistId: editable, rowBackground: palette.base) {
                             self.page?.songs.removeAll { $0.setVideoId == song.setVideoId }
                         }
                             .contentShape(Rectangle())
-                            .onTapGesture { player.play(page.songs, startAt: offset, source: page.title) }
+                            .onTapGesture { player.play(queue, startAt: position, source: page.title) }
                             .contextMenu {
-                                SongMenuItems(song: song, playlistId: page.isEditable ? route.browseId : nil) {
+                                SongMenuItems(song: song, playlistId: editable) {
                                     self.page?.songs.removeAll { $0.setVideoId == song.setVideoId }
                                 }
                             }
-                        Divider()
-                            .overlay(Theme.outline)
-                            .padding(.leading, isAlbum ? Theme.numberedRowDividerInset : Theme.rowDividerInset)
+                            .onAppear { if entry.offset >= page.songs.count - 8 { loadMore() } }
+                        if position < matches.count - 1 {
+                            Divider()
+                                .overlay(Theme.outline)
+                                .padding(.leading, isAlbum ? Theme.numberedRowDividerInset : Theme.rowDividerInset)
+                        }
+                    }
+                    if loadingMore {
+                        ProgressView().tint(.white).padding(.vertical, 16)
                     }
                 }
                 .padding(.bottom, 26)
             }
+        }
+        suggestions(page)
+    }
+
+    /// What YouTube offers to round an owned playlist out, each with its own add button.
+    @ViewBuilder private func suggestions(_ page: BrowsePage) -> some View {
+        let suggested = DetailSongSort.matching(Array(page.suggested.enumerated()), query).map(\.element)
+        if !suggested.isEmpty && !isArtist {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Suggestions")
+                    .font(Typo.titleLarge)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.bottom, 8)
+                ForEach(Array(suggested.enumerated()), id: \.element.videoId) { index, song in
+                    SuggestedSongRow(song: song, tint: palette.accent) {
+                        addSuggested(song)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { player.play(suggested, startAt: index, source: page.title) }
+                    .contextMenu { SongMenuItems(song: song) }
+                    if index < suggested.count - 1 {
+                        Divider().overlay(Theme.outline).padding(.leading, Theme.rowDividerInset)
+                    }
+                }
+            }
+            .padding(.bottom, 26)
+        }
+    }
+
+    /// Into the playlist, where YouTube puts it: at its end.
+    private func addSuggested(_ song: Song) {
+        guard account.isSignedIn else { return }
+        let id = String(route.browseId.hasPrefix("VL") ? route.browseId.dropFirst(2) : Substring(route.browseId))
+        page?.suggested.removeAll { $0.videoId == song.videoId }
+        Task { @MainActor in
+            do {
+                try await InnerTube.shared.addToPlaylist(id, videoIds: [song.videoId])
+                if page?.continuation == nil, page?.songs.contains(where: { $0.videoId == song.videoId }) == false {
+                    page?.songs.append(song)
+                }
+                Navigator.shared.show("Ajouté à la playlist")
+            } catch {
+                page?.suggested.append(song)
+                Navigator.shared.show("Impossible d'ajouter ce titre")
+            }
+        }
+    }
+
+    /// The playlist's next hundred rows, asked as the list nears its end.
+    private func loadMore() {
+        guard !loadingMore, let token = page?.continuation else { return }
+        loadingMore = true
+        let artist = page?.credit, art = page?.thumbnailURL
+        Task { @MainActor in
+            defer { loadingMore = false }
+            guard let next = try? await InnerTube.shared.pageContinuation(token, fallbackArtist: artist, fallbackThumbnail: art),
+                  var current = page, current.continuation == token else { return }
+            var known = Set(current.songs.map(\.videoId))
+            let added = next.songs.filter { known.insert($0.videoId).inserted }
+            var knownSuggested = Set(current.suggested.map(\.videoId))
+            let addedSuggested = next.suggested.filter { !known.contains($0.videoId) && knownSuggested.insert($0.videoId).inserted }
+            current.songs += added
+            current.suggested += addedSuggested
+            // A page with nothing new has looped back rather than run dry.
+            current.continuation = added.isEmpty && addedSuggested.isEmpty ? nil : next.continuation
+            page = current
         }
     }
 
@@ -704,5 +874,81 @@ private struct AboutBlurb: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Theme.gutter + 6)
+    }
+}
+
+/// The order a release's tracks are listed in (SongSort). A catalogue row
+/// carries no added date, so its place in the running order stands in for one.
+enum DetailSongSort: String, CaseIterable, Identifiable {
+    case standard, titleAsc, titleDesc, addedOldest, addedNewest
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .standard: "Ordre par défaut"
+        case .titleAsc: "Alphabétique (A à Z)"
+        case .titleDesc: "Alphabétique (Z à A)"
+        case .addedOldest: "Date d'ajout (plus anciens)"
+        case .addedNewest: "Date d'ajout (plus récent d'abord)"
+        }
+    }
+
+    func apply(_ rows: [(offset: Int, element: Song)]) -> [(offset: Int, element: Song)] {
+        switch self {
+        case .standard, .addedOldest: rows
+        case .addedNewest: Array(rows.reversed())
+        case .titleAsc: rows.sorted { $0.element.title.localizedCaseInsensitiveCompare($1.element.title) == .orderedAscending }
+        case .titleDesc: rows.sorted { $0.element.title.localizedCaseInsensitiveCompare($1.element.title) == .orderedDescending }
+        }
+    }
+
+    /// Title, artist or album containing the query, ignoring case (matchesSearch).
+    static func matching(_ rows: [(offset: Int, element: Song)], _ query: String) -> [(offset: Int, element: Song)] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return rows }
+        return rows.filter { row in
+            let song = row.element
+            return song.title.localizedCaseInsensitiveContains(query)
+                || song.artist.localizedCaseInsensitiveContains(query)
+                || song.album?.localizedCaseInsensitiveContains(query) == true
+        }
+    }
+}
+
+/// A suggested track (SuggestedSongRow): a song row with a tinted "+" that adds it to the playlist.
+private struct SuggestedSongRow: View {
+    let song: Song
+    let tint: Color
+    let onAdd: () -> Void
+    @EnvironmentObject private var player: PlayerModel
+
+    var body: some View {
+        let isCurrent = player.current?.videoId == song.videoId
+        HStack(spacing: 0) {
+            Artwork(url: song.thumbnailURL, cornerRadius: 8)
+                .frame(width: song.isVideo ? 52 * 16 / 9 : 52, height: 52)
+                .thumbnailBorder(cornerRadius: 8)
+            Spacer().frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                SongTitle(song: song, color: isCurrent ? tint : .white)
+                Text(song.artist)
+                    .font(Typo.bodyMedium)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button(action: onAdd) {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 36, height: 36)
+                    .background(tint.opacity(0.16), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Ajouter à la playlist")
+        }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.vertical, 4)
     }
 }
