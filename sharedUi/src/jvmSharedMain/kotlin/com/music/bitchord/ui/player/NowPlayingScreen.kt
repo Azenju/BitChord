@@ -2723,15 +2723,15 @@ fun NowPlayingScreen(
                                     onClick = lyricsTranslation.toggleTranslation,
                                 )
                             },
-                        ) { panelModifier, onTap ->
+                        ) { panelModifier, _ ->
                             LyricsTranslationMotion(
                                 trigger = lyricsTranslation.transition,
                                 reduceMotion = lyricsTranslation.reduceMotion,
                                 modifier = panelModifier,
                             ) { particleProgress ->
-                                // Only the words: a tap on a line brings up
-                                // the buttons rather than seeking, and there is
-                                // no picking lines for a card here.
+                                // A tap on a line goes to it, as in portrait;
+                                // a tap anywhere else brings up the buttons.
+                                // No picking lines for a card here.
                                 LyricsPanel(
                                     lines = lyrics.orEmpty(),
                                     subLines = lyricsTranslation.subLines,
@@ -2739,7 +2739,7 @@ fun NowPlayingScreen(
                                     playhead = lyricsPlayhead,
                                     looking = !lyricsUnavailable,
                                     isPlaying = isPlaying && position.advancing,
-                                    onSeekToLine = { onTap() },
+                                    onSeekToLine = seekToLyric,
                                     controlsOpen = true,
                                     onRevealControls = {},
                                     onHideControls = {},

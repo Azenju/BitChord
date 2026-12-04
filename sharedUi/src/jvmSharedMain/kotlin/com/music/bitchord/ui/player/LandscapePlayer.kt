@@ -331,9 +331,9 @@ private fun lyricsStageScale(height: Dp): Float =
  * A phone on its side with the lyrics up: nothing but the lyrics, large,
  * scrolling with the song.
  *
- * A tap anywhere — on a line too, which here does not seek — brings up a way
- * back, the translation toggle and play/pause for a few seconds, then they
- * go again. The screen stays awake for as long as the lyrics are up (see
+ * A tap on a line goes to it, as in portrait. A tap anywhere else brings up
+ * a way back, the translation toggle and play/pause for a few seconds, then
+ * they go again. The screen stays awake for as long as the lyrics are up (see
  * [KeepScreenOn] in [NowPlayingScreen]).
  *
  * The sheet itself is [panel], the same [LyricsPanel] the right column
@@ -350,7 +350,7 @@ internal fun LandscapeLyricsStage(
     onClose: () -> Unit,
     translationToggle: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    /** The sheet; [onTap] is what a tap on one of its lines does. */
+    /** The sheet; [onTap] brings up the buttons, should it want to. */
     panel: @Composable (modifier: Modifier, onTap: () -> Unit) -> Unit,
 ) {
     var chromeShown by remember { mutableStateOf(false) }
