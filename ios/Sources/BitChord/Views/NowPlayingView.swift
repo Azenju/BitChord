@@ -258,6 +258,12 @@ struct NowPlayingView: View {
             }
             .padding(.bottom, max(geo.safeAreaInsets.bottom, 12))
         }
+        .contentShape(Rectangle())
+        // Pulled down anywhere on the page, it closes (PlayerCover): alongside
+        // every other touch, so buttons still press and the sliders, dragged
+        // sideways, are left alone. Not over the lyrics and the queue, whose
+        // lists scroll the same way; their title above still pulls.
+        .simultaneousGesture(pullDown, including: panel == .artwork ? .all : .subviews)
         .coordinateSpace(name: Self.portraitSpace)
     }
 
@@ -536,27 +542,24 @@ struct NowPlayingView: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
-            // Pulled down anywhere but on the two sliders, the page closes (PlayerCover).
             if panel == .artwork {
                 titleRow
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.portraitSpace)).maxY } action: {
                         if abs(titleBottom - $0) > 1 { titleBottom = $0 }
                     }
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(pullDown)
                     .padding(.bottom, 10)
-                lyricPreview.contentShape(Rectangle()).simultaneousGesture(pullDown).padding(.bottom, 8)
+                lyricPreview.padding(.bottom, 8)
             }
             Scrubber(duration: player.duration, label: qualityLabel,
                      showsTotal: showTotalDuration, onSeek: { player.seek(to: $0) },
                      onScrubbing: { scrubbing = $0 })
-            transport.contentShape(Rectangle()).simultaneousGesture(pullDown).padding(.vertical, 8)
+            transport.padding(.vertical, 8)
             if !hideVolumeBar {
                 VolumeSlider().frame(height: 32).padding(.bottom, 14)
             } else {
                 Color.clear.frame(height: 10)
             }
-            actionRow.contentShape(Rectangle()).simultaneousGesture(pullDown)
+            actionRow
         }
     }
 
