@@ -1,72 +1,212 @@
 import SwiftUI
 
+/// Explore (ExploreScreen.kt): every mood and genre as one grid of tinted
+/// sleeves, the server's grouping deciding only the order. Each card borrows
+/// the first cover of the playlists it opens, fetched four at a time after
+/// the grid is up.
 struct ExploreView: View {
-    @State private var shelves: [HomeShelf] = []
-    @State private var moods: [MoodSection] = []
-    @State private var isLoading = false
-    @State private var error: String?
+    private enum Phase { case loading, failure(String), loaded }
+
+    @State private var moods: [MoodItem] = []
+    @State private var phase: Phase = .loading
+    @State private var width: CGFloat = 0
+
+    static let spacing: CGFloat = 12
+    static let cardAspect: CGFloat = 1.72
+    static let corner: CGFloat = 18
+    static let minCardWidth: CGFloat = 220
+    static let maxColumns = 6
+
+    /// As many columns as fit at 220 pt or wider, never fewer than two.
+    static func columns(_ width: CGFloat) -> Int {
+        let row = width - Theme.gutter * 2
+        return min(max(Int((row + spacing) / (minCardWidth + spacing)), 2), maxColumns)
+    }
 
     var body: some View {
+        let count = Self.columns(width)
+        let grid = Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: count)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(shelves) { ShelfSection(shelf: $0) }
-                ForEach(moods) { section in
-                    VStack(alignment: .leading, spacing: 0) {
-                        SectionHeader(title: section.title)
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            ForEach(section.items) { mood in
-                                NavigationLink(value: BrowseRoute(browseId: mood.browseId, params: mood.params, title: mood.title)) {
-                                    GenreTile(mood: mood)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, Theme.gutter)
+            switch phase {
+            case .loading where moods.isEmpty:
+                LazyVGrid(columns: grid, spacing: Self.spacing) {
+                    ForEach(0..<(6 * count), id: \.self) { _ in
+                        ShimmerBox(cornerRadius: Self.corner).aspectRatio(Self.cardAspect, contentMode: .fit)
                     }
-                    .padding(.bottom, 26)
                 }
+                .padding(.horizontal, Theme.gutter)
+                .padding(.top, 6)
+            case .failure(let message) where moods.isEmpty:
+                MessageState(message: message, actionLabel: "Réessayer") { Task { await load() } }
+            default:
+                LazyVGrid(columns: grid, spacing: Self.spacing) {
+                    ForEach(moods, id: \.key) { mood in
+                        NavigationLink(value: BrowseRoute(browseId: mood.browseId, params: mood.params, title: mood.title)) {
+                            MoodGenreSleeve(mood: mood)
+                                .aspectRatio(Self.cardAspect, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, Theme.gutter)
+                .padding(.top, 6)
+                .padding(.bottom, Self.spacing)
             }
-            .padding(.vertical, 8)
         }
-        .overlay { LoadingOverlay(isLoading: isLoading, error: error, isEmpty: shelves.isEmpty && moods.isEmpty) { Task { await load() } } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .background(Theme.background)
         .navigationTitle("Explorer")
         .refreshable { await load() }
-        .task { if shelves.isEmpty { await load() } }
+        .task { if moods.isEmpty { await load() } }
         .browseDestinations()
         .miniPlayerInset()
     }
 
     private func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        async let explore = InnerTube.shared.explore()
-        async let genres = InnerTube.shared.moods()
+        if moods.isEmpty { phase = .loading }
         do {
-            shelves = try await explore
-            error = nil
+            var seen = Set<String>()
+            let items = try await InnerTube.shared.moods()
+                .flatMap(\.items)
+                .filter { seen.insert($0.key).inserted }
+            guard !items.isEmpty else {
+                if moods.isEmpty { phase = .failure("Rien à explorer pour le moment") }
+                return
+            }
+            // A refresh keeps the covers already found.
+            let known = Dictionary(moods.map { ($0.key, $0.thumbnailURL) }, uniquingKeysWith: { a, _ in a })
+            moods = items.map { item in
+                var item = item
+                item.thumbnailURL = known[item.key] ?? nil
+                return item
+            }
+            phase = .loaded
+            await loadArtwork()
         } catch {
-            self.error = error.localizedDescription
+            if moods.isEmpty { phase = .failure(error.localizedDescription) }
         }
-        moods = (try? await genres) ?? moods
+    }
+
+    /// Category buttons carry no picture: each takes the first cover of the
+    /// shelves it opens, four requests at a time.
+    private func loadArtwork() async {
+        let wanted = moods.filter { $0.thumbnailURL == nil && $0.params != nil }
+        await withTaskGroup(of: (String, URL?).self) { group in
+            var pending = wanted.makeIterator()
+            func next() -> Bool {
+                guard let mood = pending.next(), let params = mood.params else { return false }
+                group.addTask {
+                    let shelves = (try? await InnerTube.shared.moodShelves(params)) ?? []
+                    return (mood.key, shelves.lazy.flatMap(\.items).compactMap(\.thumbnailURL).first)
+                }
+                return true
+            }
+            for _ in 0..<4 { _ = next() }
+            for await (key, url) in group {
+                if let url, let index = moods.firstIndex(where: { $0.key == key }) {
+                    moods[index].thumbnailURL = url
+                }
+                _ = next()
+            }
+        }
     }
 }
 
-/// A genre or mood card (MoodGenreCard): its colour, its name, a few lines moving.
-private struct GenreTile: View {
+/// A solid stripe down the left and the category's cover filling the rest,
+/// redrawn as a duotone of the stripe's colour (MoodGenreSleeve), so every
+/// card reads as one tinted sleeve.
+struct MoodGenreSleeve: View {
     let mood: MoodItem
+    var titleFont: Font = .system(size: 16, weight: .bold)
+
+    static let stripeFraction: CGFloat = 0.28
 
     var body: some View {
-        let tint = mood.color.map { Color(argb: $0) } ?? Theme.accent
-        ZStack(alignment: .bottomLeading) {
-            LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Text(mood.title)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .padding(12)
+        let tone = MoodTone(mood)
+        GeometryReader { geometry in
+            let artWidth = geometry.size.width * (1 - Self.stripeFraction)
+            ZStack(alignment: .topLeading) {
+                Color(hex: tone.stripe)
+                ZStack {
+                    Color(hex: tone.placeholder)
+                    if let url = mood.thumbnailURL {
+                        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFill()
+                                    .frame(width: artWidth, height: geometry.size.height)
+                                    .clipped()
+                                    .modifier(Duotone(shadow: tone.shadow, highlight: tone.highlight))
+                            }
+                        }
+                    }
+                }
+                .frame(width: artWidth, height: geometry.size.height)
+                .clipped()
+                .offset(x: geometry.size.width - artWidth)
+                // Pale stripes would swallow white type; a soft shade keeps it legible.
+                LinearGradient(
+                    stops: [.init(color: .black.opacity(0.24), location: 0), .init(color: .clear, location: 0.62)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                Text(mood.title)
+                    .font(titleFont)
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+            }
         }
-        .frame(height: 92)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Each pixel's luminance mapped onto the ramp shadow → highlight: the
+/// highlight drawn over the shadow through a mask as opaque as the pixel is bright.
+private struct Duotone: ViewModifier {
+    let shadow: UInt32
+    let highlight: UInt32
+
+    func body(content: Content) -> some View {
+        ZStack {
+            Color(hex: shadow)
+            Color(hex: highlight).mask { content.luminanceToAlpha() }
+        }
+    }
+}
+
+/// The card's colours: YouTube's stripe colour (or a muted fallback picked
+/// by the title) darkened a touch, and the duotone ramp around it.
+struct MoodTone {
+    let stripe: UInt32
+    let shadow: UInt32
+    let highlight: UInt32
+    let placeholder: UInt32
+
+    init(_ mood: MoodItem) {
+        let base = mood.color.map { $0 & 0xFFFFFF } ?? Self.fallback(mood.title)
+        stripe = Self.lerp(base, 0x000000, 0.08)
+        shadow = Self.lerp(base, 0x000000, 0.68)
+        highlight = Self.lerp(base, 0xFFFFFF, 0.32)
+        placeholder = Self.lerp(shadow, highlight, 0.45)
+    }
+
+    static let fallbacks: [UInt32] = [0xCC6A55, 0xC07A92, 0x9C8AC0, 0x8090C8, 0xD0A060, 0x6A88B0, 0x7AAED0, 0x86B890]
+
+    /// Java's String.hashCode, so a title gets the same colour as on Android.
+    static func fallback(_ title: String) -> UInt32 {
+        var hash: Int32 = 0
+        for unit in title.utf16 { hash = hash &* 31 &+ Int32(unit) }
+        return fallbacks[Int(hash & Int32.max) % fallbacks.count]
+    }
+
+    static func lerp(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
+        func channel(_ shift: UInt32) -> UInt32 {
+            let x = Double((a >> shift) & 0xFF), y = Double((b >> shift) & 0xFF)
+            return UInt32((x + (y - x) * t).rounded()) << shift
+        }
+        return channel(16) | channel(8) | channel(0)
     }
 }

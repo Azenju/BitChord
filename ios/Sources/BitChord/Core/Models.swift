@@ -94,6 +94,10 @@ struct MoodItem: Identifiable, Hashable {
     var browseId: String
     var params: String?
     var color: UInt32?
+    /// The first real cover from the playlists the category opens, filled in after the grid shows.
+    var thumbnailURL: URL? = nil
+
+    var key: String { "\(browseId)|\(params ?? "")" }
 }
 
 struct MoodSection: Identifiable {
