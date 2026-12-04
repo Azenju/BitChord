@@ -657,11 +657,74 @@ enum LyricsTranslation {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
+    /// What asking for the lyrics in Latin letters came to (RomanizationResult).
+    enum Romanization {
+        case romanized([Int: String])
+        /// Nothing to do: every letter is already Latin.
+        case alreadyLatin
+        case unavailable
+    }
+
     /// Translations by line id, or nil when the lyrics are already in `target`
     /// or the service did not answer.
     static func translate(_ lines: [LyricLine], to target: String) async -> Answer? {
-        let slots = lines.filter { !$0.isGap }.map { ($0.id, $0.text) }
-        guard !slots.isEmpty, !target.isEmpty else { return nil }
+        guard !target.isEmpty, let answer = await ask(lines, target: target, kind: "t") else { return nil }
+        let source = answer.sourceLanguage
+        if source.split(separator: "-").first?.lowercased() == target.split(separator: "-").first?.lowercased() { return nil }
+        return answer
+    }
+
+    /// The lyrics as they sound, in Latin letters, by line id (romanize):
+    /// the same endpoint asked for its transliteration instead.
+    static func romanize(_ lines: [LyricLine], target: String) async -> Romanization {
+        let slots = lines.filter { !$0.isGap && !$0.text.isEmpty }
+        guard !slots.isEmpty else { return .unavailable }
+        guard slots.contains(where: { hasNonLatinLetters($0.text) }) else { return .alreadyLatin }
+        // The endpoint wants a destination even here; it cannot change the sound.
+        guard let answer = await ask(lines, target: target.isEmpty ? "en" : target, kind: "rm"),
+              !answer.sourceLanguage.isEmpty else { return .unavailable }
+        // Non-Latin went in: the same text back means the language isn't supported.
+        let unchanged = slots.allSatisfy { line in
+            answer.texts[line.id].map { comparable($0) == comparable(line.text) } ?? true
+        }
+        return unchanged ? .unavailable : .romanized(answer.texts)
+    }
+
+    /// Any letter that isn't in one of Latin's blocks.
+    static func hasNonLatinLetters(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                return !isLatin(scalar.value)
+            default:
+                return false
+            }
+        }
+    }
+
+    private static func isLatin(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x41...0x5A, 0x61...0x7A, 0xAA, 0xBA, 0xC0...0x24F, 0x250...0x2AF, 0x2B0...0x2B8,
+             0x1D00...0x1D7F, 0x1E00...0x1EFF, 0x2071, 0x207F, 0x2090...0x209C, 0x2C60...0x2C7F,
+             0xA720...0xA7FF, 0xAB30...0xAB6F, 0xFB00...0xFB06, 0xFF21...0xFF3A, 0xFF41...0xFF5A:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func comparable(_ text: String) -> String {
+        text.lowercased()
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// Every line sent in batches, answered by line id; `kind` is the
+    /// endpoint's dt: "t" for a translation, "rm" for the transliteration.
+    private static func ask(_ lines: [LyricLine], target: String, kind: String) async -> Answer? {
+        let slots = lines.filter { !$0.isGap && !$0.text.isEmpty }.map { ($0.id, $0.text) }
+        guard !slots.isEmpty else { return nil }
         var batches: [[(Int, String)]] = [[]]
         var length = 0
         for slot in slots {
@@ -679,29 +742,34 @@ enum LyricsTranslation {
             let payload = batch.enumerated().map { index, slot in
                 index == 0 ? slot.1 : "\n" + marker(index) + "\n" + slot.1
             }.joined()
-            guard let answer = await request(payload, target: target), answer.0.count == batch.count else { return nil }
+            guard let answer = await request(payload, target: target, kind: kind),
+                  answer.0.count == batch.count else { return nil }
             for (slot, text) in zip(batch, answer.0) where !text.isEmpty { texts[slot.0] = text }
             languages[answer.1, default: 0] += payload.count
         }
         guard let source = languages.max(by: { $0.value < $1.value })?.key else { return nil }
-        if source.split(separator: "-").first?.lowercased() == target.split(separator: "-").first?.lowercased() { return nil }
         return Answer(texts: texts, sourceLanguage: source)
     }
 
-    private static func request(_ payload: String, target: String) async -> ([String], String)? {
+    private static func request(_ payload: String, target: String, kind: String) async -> ([String], String)? {
         guard let url = URL(string: endpoint) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 12
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(LyricsHTTP.agent, forHTTPHeaderField: "User-Agent")
-        let form = [("client", "dict-chrome-ex"), ("sl", "auto"), ("tl", target), ("dt", "t"), ("q", payload)]
+        let form = [("client", "dict-chrome-ex"), ("sl", "auto"), ("tl", target), ("dt", kind), ("q", payload)]
         request.httpBody = form.map { "\($0.0)=\(LyricsHTTP.encode($0.1))" }.joined(separator: "&").data(using: .utf8)
         guard let result = try? await URLSession.shared.data(for: request),
               (result.1 as? HTTPURLResponse)?.statusCode == 200,
               let root = try? JSONSerialization.jsonObject(with: result.0) as? [Any],
               let segments = root.first as? [Any] else { return nil }
-        let body = segments.compactMap { ($0 as? [Any])?.first as? String }.joined()
+        // A translation is each segment's first field, the transliteration its fourth.
+        let field = kind == "rm" ? 3 : 0
+        let body = segments.compactMap { segment -> String? in
+            guard let parts = segment as? [Any], parts.count > field else { return nil }
+            return parts[field] as? String
+        }.joined()
         let source = root.count > 2 ? (root[2] as? String ?? "") : ""
         let parts = splitMarked(body)
         guard !parts.contains(where: \.isEmpty) else { return nil }

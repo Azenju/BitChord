@@ -31,6 +31,14 @@ final class PlayerModel: ObservableObject {
     /// Translated lines by line id, while translation is on.
     @Published private(set) var translations: [Int: String] = [:]
     @Published private(set) var translating = false
+    /// The lines in Latin letters by line id, once asked for (romanize).
+    @Published private(set) var romanizations: [Int: String] = [:]
+    @Published private(set) var romanizing = false
+    /// The romanization under the lines in place of the translation; one at a time.
+    @Published private(set) var showingRomanization = false
+
+    /// What is drawn small under each line: the romanization or the translation.
+    var lyricSubLines: [Int: String] { showingRomanization ? romanizations : translations }
     @Published var errorMessage: String?
     @Published var showNowPlaying = false
     @Published var repeatMode: RepeatMode = .off
@@ -77,6 +85,7 @@ final class PlayerModel: ObservableObject {
     private var report: (videoId: String, cpn: String, tracking: InnerTube.PlaybackTracking?)?
     private var lyricsTask: Task<Void, Never>?
     private var translationTask: Task<Void, Never>?
+    private var romanizationTask: Task<Void, Never>?
     private var lyricsSettingsObserver: NSObjectProtocol?
     private var artworkTask: Task<Void, Never>?
     /// The current artwork, once loaded (the player takes its colours from it).
@@ -970,6 +979,7 @@ final class PlayerModel: ObservableObject {
         lyricsTask?.cancel()
         providerTask?.cancel()
         translationTask?.cancel()
+        clearRomanization()
         lyrics = []
         lyricsSource = nil
         translations = [:]
@@ -1005,6 +1015,7 @@ final class PlayerModel: ObservableObject {
 
     private func showLyrics(_ lines: [LyricLine], from source: LyricsSource?) {
         translationTask?.cancel()
+        clearRomanization()
         translations = [:]
         translating = false
         lyrics = lines
@@ -1054,6 +1065,7 @@ final class PlayerModel: ObservableObject {
     /// Translates the current lyrics into the language chosen in Settings.
     func translateLyrics() {
         translationTask?.cancel()
+        showingRomanization = false
         translations = [:]
         let target = LyricsSettings.shared.translationLanguage
         guard !target.isEmpty, !lyrics.isEmpty, let videoId = current?.videoId else { translating = false; return }
@@ -1075,6 +1087,50 @@ final class PlayerModel: ObservableObject {
         translationTask?.cancel()
         translations = [:]
         translating = false
+    }
+
+    /// Puts the translation back under the lines, asking for it if it isn't there.
+    func showTranslation() {
+        if translations.isEmpty { translateLyrics() } else { showingRomanization = false }
+    }
+
+    /// Shows or hides the lyrics in Latin letters, asking for them the first
+    /// time (toggleRomanization). Shown, they take the translation's place.
+    func toggleRomanization() {
+        guard !romanizing else { return }
+        if showingRomanization {
+            showingRomanization = false
+            return
+        }
+        if !romanizations.isEmpty {
+            showingRomanization = true
+            return
+        }
+        guard !lyrics.isEmpty, let videoId = current?.videoId else { return }
+        romanizing = true
+        let lines = lyrics
+        let target = LyricsSettings.shared.translationLanguage
+        romanizationTask = Task { [weak self] in
+            let answer = await LyricsTranslation.romanize(lines, target: target)
+            guard let self, !Task.isCancelled, self.current?.videoId == videoId else { return }
+            self.romanizing = false
+            switch answer {
+            case .romanized(let texts):
+                self.romanizations = texts
+                self.showingRomanization = true
+            case .alreadyLatin:
+                Navigator.shared.show("Ces paroles utilisent déjà l'alphabet latin")
+            case .unavailable:
+                Navigator.shared.show("La romanisation n'est pas disponible pour ces paroles")
+            }
+        }
+    }
+
+    private func clearRomanization() {
+        romanizationTask?.cancel()
+        romanizations = [:]
+        romanizing = false
+        showingRomanization = false
     }
 
     /// The playhead read straight off AVPlayer, for drawing the word sweep

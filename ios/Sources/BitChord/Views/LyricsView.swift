@@ -149,7 +149,7 @@ struct LyricsPanel: View {
                             line: line,
                             distance: index - current,
                             gapEndMs: index + 1 < lines.count ? lines[index + 1].timeMs : line.timeMs + 4_000,
-                            translation: player.translations[line.id],
+                            translation: player.lyricSubLines[line.id],
                             blurInactive: settings.blurInactive,
                             metrics: metrics
                         )
@@ -285,7 +285,7 @@ struct LyricsPanel: View {
 
     private func share() {
         guard let song = player.current, !picks.isEmpty else { return }
-        let lines = LyricsShareRequest.lines(player.lyrics, picks: picks, translations: player.translations)
+        let lines = LyricsShareRequest.lines(player.lyrics, picks: picks, translations: player.lyricSubLines)
         guard !lines.isEmpty else { return }
         sharing = LyricsShareRequest(song: song, lines: lines)
         endPicking()
@@ -312,18 +312,31 @@ struct LyricsPanel: View {
                 }
             }
             Spacer()
-            if player.translating {
+            if player.translating || player.romanizing {
                 ProgressView().tint(.white).scaleEffect(0.8)
             }
+            // The lines as they sound, in Latin letters (RomanizationToggleButton).
+            GlassCircleButton(systemImage: "globe", size: 38, glyph: 16,
+                              active: player.showingRomanization) {
+                UISelectionFeedbackGenerator().selectionChanged()
+                player.toggleRomanization()
+            }
+            .accessibilityLabel(player.showingRomanization ? "Afficher les paroles originales" : "Romaniser les paroles")
             GlassCircleButton(systemImage: "square.and.arrow.up", size: 38, glyph: 16) {
                 picks = []
                 picking = true
             }
             .accessibilityLabel("Partager les paroles")
             GlassCircleButton(systemImage: "character.bubble", size: 38, glyph: 16,
-                              active: settings.autoTranslate) {
-                settings.autoTranslate.toggle()
-                if settings.autoTranslate { player.translateLyrics() } else { player.clearTranslation() }
+                              active: settings.autoTranslate && !player.showingRomanization) {
+                if player.showingRomanization {
+                    // From the romanization straight to the translation.
+                    settings.autoTranslate = true
+                    player.showTranslation()
+                } else {
+                    settings.autoTranslate.toggle()
+                    if settings.autoTranslate { player.translateLyrics() } else { player.clearTranslation() }
+                }
             }
         }
         .padding(.bottom, 6)

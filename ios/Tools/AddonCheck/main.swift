@@ -716,5 +716,11 @@ check(PlaylistOrder.moves(current: plBefore, target: ["a", "b", "c", "d"]).isEmp
       && PlaylistOrder.moves(current: ["a", "a"], target: ["a", "a"]).isEmpty,
       "playlist order: a list that changed underneath is left alone")
 
+// Romanization: only lyrics with letters outside Latin are sent
+check(LyricsTranslation.hasNonLatinLetters("こんにちは") && LyricsTranslation.hasNonLatinLetters("Привет")
+      && LyricsTranslation.hasNonLatinLetters("사랑해 baby"), "romanization: kana, Cyrillic and Hangul are not Latin")
+check(!LyricsTranslation.hasNonLatinLetters("Déjà vu, œuvre, Straße — 1, 2, 3 ♪")
+      && !LyricsTranslation.hasNonLatinLetters(""), "romanization: accented Latin and punctuation need nothing")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)
