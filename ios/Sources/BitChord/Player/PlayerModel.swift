@@ -727,10 +727,9 @@ final class PlayerModel: ObservableObject {
 
     private func attach(_ stream: ResolvedStream, resumeAt: Double = 0) {
         currentStream = stream
-        streamLabel = stream.client == "Local" ? "Sur cet appareil · \(stream.format)"
-            : stream.client.hasPrefix("Addon ")
-            ? "\(stream.format) · \(stream.client.dropFirst(6))"
-            : "YouTube · \(stream.format)"
+        // Under the scrubber only an addon's source is named, as Android's
+        // "Lossless": a YouTube or local track shows neither source nor bitrate.
+        streamLabel = stream.client.hasPrefix("Addon ") ? "\(stream.format) · \(stream.client.dropFirst(6))" : nil
         triedClients.insert(stream.client)
         let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
         let item = AVPlayerItem(asset: asset)
