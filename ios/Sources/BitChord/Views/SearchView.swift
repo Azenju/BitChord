@@ -432,7 +432,7 @@ struct SearchView: View {
     /// one tapped and build a station from it.
     private func play(_ song: Song) {
         model.record(SearchHistoryEntry(song: song))
-        player.startRadio(from: song, source: Self.sourceLabel)
+        player.playRadio(song, source: Self.sourceLabel)
     }
 
     private func open(_ item: BrowseItem) {
@@ -445,7 +445,7 @@ struct SearchView: View {
         if let term = entry.query {
             model.searchFor(term)
         } else if let song = entry.song {
-            player.startRadio(from: song, source: entry.title)
+            player.playRadio(song, source: entry.title)
         } else {
             Navigator.shared.open(BrowseRoute(browseId: entry.id, title: entry.title))
         }

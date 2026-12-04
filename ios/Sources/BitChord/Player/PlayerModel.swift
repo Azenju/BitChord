@@ -56,6 +56,8 @@ final class PlayerModel: ObservableObject {
     private var autoplaySeed: String?
     /// Queue entries AutoPlay added (Android's QueueTier.AUTOPLAY).
     private var autoplayIds: Set<String> = []
+    /// What the listener put on the queue themselves (Play next, Add to queue).
+    private var userQueuedIds: Set<String> = []
     /// Everything played or suggested this session, for "don't repeat".
     private var sessionSongHistory: [Song] = []
     private var radioRequest = 0
@@ -111,6 +113,7 @@ final class PlayerModel: ObservableObject {
         guard songs.indices.contains(startAt) else { return }
         playingFrom = source
         resetAutoplay()
+        userQueuedIds = []
         queue = songs
         index = startAt
         loadCurrent()
@@ -118,6 +121,18 @@ final class PlayerModel: ObservableObject {
 
     func shuffle(_ songs: [Song], source: String? = nil) {
         play(songs.shuffled(), source: source)
+    }
+
+    /// A search hit or a shelf track (MainActivity.playRadio): the tapped song
+    /// plays at once with what the listener queued after it, and AutoPlay
+    /// builds the station on from there, so a slow radio never holds it up.
+    func playRadio(_ song: Song, source: String? = nil) {
+        radioRequest += 1
+        let upcoming = index + 1 <= queue.count
+            ? queue[(index + 1)...].filter { userQueuedIds.contains($0.videoId) }
+            : []
+        play([song] + upcoming, source: source ?? song.title)
+        userQueuedIds = Set(upcoming.map(\.videoId))
     }
 
     /// The station every song menu offers (MainActivity.startRadio): YouTube
@@ -153,16 +168,19 @@ final class PlayerModel: ObservableObject {
     func playNext(_ song: Song) {
         guard current != nil else { return startRadio(from: song) }
         queue.insert(song, at: index + 1)
+        userQueuedIds.insert(song.videoId)
     }
 
     func playNext(contentsOf songs: [Song]) {
         guard !queue.isEmpty else { play(songs); return }
         queue.insert(contentsOf: songs, at: min(index + 1, queue.count))
+        userQueuedIds.formUnion(songs.map(\.videoId))
     }
 
     func addToQueue(_ song: Song) {
         guard current != nil else { return startRadio(from: song) }
         queue.append(song)
+        userQueuedIds.insert(song.videoId)
     }
 
     func jump(to newIndex: Int) {

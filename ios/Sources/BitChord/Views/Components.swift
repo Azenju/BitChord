@@ -112,7 +112,7 @@ struct ShelfItemButton<Content: View>: View {
             NavigationLink(value: BrowseRoute(browseId: browseId, title: item.title)) { content() }
                 .buttonStyle(.plain)
         } else if let song = item.song {
-            Button { player.startRadio(from: song) } label: { content() }
+            Button { player.playRadio(song) } label: { content() }
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") }

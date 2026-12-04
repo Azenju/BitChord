@@ -27,8 +27,10 @@ Listen Together, égaliseur.
 
 ## Option 1 : récupérer le .ipa compilé par GitHub (le plus simple)
 
-1. Sur GitHub, ouvre l'onglet **Actions** du dépôt, puis le dernier run **iOS** réussi.
-2. En bas, télécharge l'artefact **BitChord-ios-unsigned** (un .zip qui contient le .ipa).
+1. Sur GitHub, ouvre l'onglet **Actions** du dépôt, choisis le workflow **iOS** puis
+   **Run workflow** : le .ipa n'est compilé que sur ce lancement manuel, pas à chaque envoi.
+2. Une fois ce run terminé, ouvre-le et télécharge en bas l'artefact **BitChord-ios-unsigned**
+   (un .zip qui contient le .ipa).
 3. Installe-le avec l'une de ces méthodes, qui le signent avec ton Apple ID gratuit :
    - **SideStore** (directement sur l'iPhone, une fois configuré) : https://sidestore.io
    - **Sideloadly** (depuis un PC Windows ou Mac) : https://sideloadly.io
