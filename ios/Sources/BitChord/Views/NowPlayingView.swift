@@ -29,6 +29,9 @@ struct NowPlayingView: View {
     @State private var stageTick = 0
     /// The half player under the portrait lyrics, away after a few seconds of reading.
     @State private var lyricsControlsOpen = true
+    /// Presses of back and next, each one a pass of the skip glyph's conveyor.
+    @State private var backTaps = 0
+    @State private var nextTaps = 0
     @State private var scrubbing = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
@@ -566,9 +569,11 @@ struct NowPlayingView: View {
     /// little flatter than they are wide.
     private var transport: some View {
         HStack(spacing: 0) {
-            Button { player.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 40))
-                    .scaleEffect(x: 1, y: 0.85)
+            Button {
+                backTaps += 1
+                player.previous()
+            } label: {
+                SkipGlyph(previous: true, trigger: backTaps, still: reduceAnimation)
                     .frame(width: 60, height: 60).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
@@ -591,9 +596,11 @@ struct NowPlayingView: View {
             }
             .buttonStyle(PressScaleStyle())
             .frame(maxWidth: .infinity)
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 40))
-                    .scaleEffect(x: 1, y: 0.85)
+            Button {
+                nextTaps += 1
+                player.next()
+            } label: {
+                SkipGlyph(previous: false, trigger: nextTaps, still: reduceAnimation)
                     .frame(width: 60, height: 60).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
@@ -690,6 +697,104 @@ struct NowPlayingView: View {
         var panel: Panel
         var open: Bool
         var scrubbing: Bool
+    }
+}
+
+/// Back and next as the expanded player draws them pressed (PlayerSkipGlyph):
+/// a conveyor, the leading arrowhead shrinking away, the other sliding into
+/// its place and a new one growing in behind, over a faint disc.
+private struct SkipGlyph: View {
+    let previous: Bool
+    /// Bumped on every press.
+    let trigger: Int
+    /// "Réduire les animations": the glyph only stands still.
+    var still = false
+    @State private var began: Date?
+
+    private static let size: CGFloat = 40
+    private static let duration = 0.6
+    /// The pose is the glyph itself from here on (SkipMotion.Settled).
+    private static let settled = 0.9
+
+    var body: some View {
+        TimelineView(.animation(paused: began == nil)) { context in
+            let p = began.map { context.date.timeIntervalSince($0) / Self.duration } ?? 1
+            ZStack {
+                Circle()
+                    .fill(.white.opacity(0.08 * Self.disc(p)))
+                    .frame(width: Self.size * 1.7, height: Self.size * 1.7)
+                if p > 0 && p < Self.settled {
+                    moving(p)
+                } else {
+                    glyph
+                }
+            }
+        }
+        .onChange(of: trigger) {
+            guard !still else { return }
+            began = Date()
+        }
+        .task(id: began) {
+            guard began != nil else { return }
+            try? await Task.sleep(for: .seconds(Self.duration))
+            if !Task.isCancelled { began = nil }
+        }
+    }
+
+    /// Drawn a little flatter than it is wide, as the transport row has it.
+    private var glyph: some View {
+        Image(systemName: previous ? "backward.fill" : "forward.fill")
+            .font(.system(size: Self.size))
+            .scaleEffect(x: 1, y: 0.85)
+    }
+
+    /// One arrowhead: the glyph's half on the side it sits.
+    private func half(leading: Bool) -> some View {
+        glyph.mask {
+            HStack(spacing: 0) {
+                Rectangle().opacity(leading ? 1 : 0)
+                Rectangle().opacity(leading ? 0 : 1)
+            }
+        }
+    }
+
+    @ViewBuilder private func moving(_ p: Double) -> some View {
+        let contraction = min(max(p / 0.35, 0), 1)
+        let frontScale = 1 - Self.smooth(contraction)
+        let frontAlpha = 1 - Self.smooth(contraction * contraction)
+        let t = min(max(p / Self.settled, 0), 1)
+        let travel = CGFloat(t + t * t * (1 - t))
+        let growth = Self.smooth((p - 0.28) / (Self.settled - 0.28))
+        let direction: CGFloat = previous ? -1 : 1
+        // Next leads with its right-hand arrowhead, back with its left.
+        let frontAnchor = UnitPoint(x: previous ? 0.25 : 0.75, y: 0.5)
+        let backAnchor = UnitPoint(x: previous ? 0.75 : 0.25, y: 0.5)
+        ZStack {
+            half(leading: previous)
+                .scaleEffect(max(frontScale, 0.001), anchor: frontAnchor)
+                .opacity(frontAlpha)
+            half(leading: !previous)
+                .visualEffect { content, proxy in
+                    content.offset(x: direction * proxy.size.width / 2 * travel)
+                }
+            half(leading: !previous)
+                .scaleEffect(max(growth, 0.001), anchor: backAnchor)
+                .opacity(growth)
+        }
+    }
+
+    private static func smooth(_ x: Double) -> Double {
+        let t = min(max(x, 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    /// The disc: in over 45ms, held, gone by 270ms.
+    private static func disc(_ p: Double) -> Double {
+        let ms = p * duration * 1000
+        if ms <= 0 || ms >= 270 { return 0 }
+        if ms < 45 { return ms / 45 }
+        if ms < 170 { return 1 }
+        return 1 - (ms - 170) / 100
     }
 }
 
