@@ -112,6 +112,8 @@ struct LibraryView: View {
             Button("Annuler", role: .cancel) {}
         }
         .task(id: account.generation) { await load() }
+        // Back from the settings pushed here: the font chosen there takes hold.
+        .onAppear { NotificationCenter.default.post(name: Typo.settingsClosed, object: nil) }
         .refreshable { await load() }
         .browseDestinations()
         .miniPlayerInset()

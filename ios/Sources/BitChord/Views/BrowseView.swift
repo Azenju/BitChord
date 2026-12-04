@@ -29,8 +29,19 @@ struct BrowseView: View {
     @FocusState private var searchFocused: Bool
     @AppStorage("detail.songSort") private var sortRaw = DetailSongSort.standard.rawValue
     @State private var loadingMore = false
+    @AppStorage(AppPrefs.fullBleedDetailArtwork) private var fullBleedDetail = false
+    /// A handwritten signature from the user's own API, where Apple has no title logo.
+    @State private var signature: ArtistSignature?
+    @AppStorage(AppPrefs.signaturesEnabled) private var signaturesOn = false
+    @AppStorage(AppPrefs.signaturesURL) private var signaturesBase = ""
 
     private var isArtist: Bool { route.browseId.hasPrefix("UC") }
+    /// "Pochette d'album/playlist plein écran": the sleeve the page's width, off
+    /// the top of the screen, where the window is tall enough to keep a page under it.
+    private var bleedsSleeve: Bool {
+        fullBleedDetail && !isArtist && !isCollection && page?.thumbnailURL != nil
+            && viewport.width <= viewport.height * 0.62
+    }
     private var isAlbum: Bool { route.browseId.hasPrefix("MPRE") }
     /// Library and mood pages are lists of cards, with no release header.
     private var isCollection: Bool { route.browseId.hasPrefix("FE") }
@@ -68,9 +79,13 @@ struct BrowseView: View {
                         ForEach(page.shelves) { ShelfSection(shelf: $0, maxItems: isArtist ? 5 : nil) }
                     }
                     // The counts close the section, so a page with no blurb still gets it for them.
-                    if isArtist, page.about?.isEmpty == false || page.subscriberCountText != nil || page.monthlyListeners != nil {
+                    // The signature closes the section when Apple's logo has the header.
+                    let aboutSignature = appleArt?.logoURL != nil ? signature : nil
+                    if isArtist, page.about?.isEmpty == false || page.subscriberCountText != nil || page.monthlyListeners != nil
+                        || aboutSignature != nil {
                         AboutBlurb(title: "À propos de l'artiste", text: page.about ?? "", tint: palette.accent,
-                                   subscribers: page.subscriberCountText, listeners: page.monthlyListeners)
+                                   subscribers: page.subscriberCountText, listeners: page.monthlyListeners,
+                                   signature: aboutSignature, signer: page.title)
                             .padding(.top, 28)
                     }
                 }
@@ -78,7 +93,7 @@ struct BrowseView: View {
             }
         }
         // The artist photo runs up under the bar; a release's sleeve is framed below it.
-        .ignoresSafeArea(edges: isArtist ? .top : [])
+        .ignoresSafeArea(edges: isArtist || bleedsSleeve ? .top : [])
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .background(background.ignoresSafeArea())
         .environment(\.colorScheme, isCollection ? colorScheme : .dark)
@@ -116,6 +131,9 @@ struct BrowseView: View {
             Button("Supprimer", role: .destructive) { deletePlaylist() }
         }
         .task(id: route) { if page == nil { await load() } }
+        .task(id: SignatureLookup(title: page?.title, settled: page != nil, enabled: signaturesOn, base: signaturesBase)) {
+            await lookUpSignature()
+        }
         .task(id: MotionLookup(title: page?.title, credit: releaseCredit, songs: page?.songs.count ?? -1, allowed: canvasSettings.allowedNow)) {
             await lookUpMotion()
         }
@@ -179,20 +197,23 @@ struct BrowseView: View {
         let sleeve = max(min(viewport.width * 0.76, viewport.height * 0.5), 120)
         let artist = page.songs.first
         return VStack(spacing: 0) {
-            ZStack {
-                palette.base.opacity(0.6)
-                AsyncImage(url: page.thumbnailURL.map(largeArtwork), transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
-                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+            if bleedsSleeve {
+                // Laid out 44pt shorter than it draws, so the title rides up into the dissolve.
+                ZStack {
+                    FadingHero(url: page.thumbnailURL.map(largeArtwork))
+                    if let canvas, isAlbum {
+                        FadingCanvas(canvas: canvas)
+                            .mask(LinearGradient(stops: [
+                                .init(color: .black, location: 0.58),
+                                .init(color: .clear, location: 1),
+                            ], startPoint: .top, endPoint: .bottom))
+                    }
                 }
-                if let canvas, isAlbum {
-                    FadingCanvas(canvas: canvas)
-                }
+                .frame(width: viewport.width, height: viewport.width)
+                .padding(.bottom, -44)
+            } else {
+                framedSleeve(page, side: sleeve)
             }
-            .frame(width: sleeve, height: sleeve)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
-            .padding(.top, 8)
 
             Text(page.title)
                 .font(Typo.headlineMedium)
@@ -248,6 +269,24 @@ struct BrowseView: View {
         .padding(.bottom, 18)
     }
 
+    /// The sleeve in its frame, its clip inside it.
+    private func framedSleeve(_ page: BrowsePage, side sleeve: CGFloat) -> some View {
+        ZStack {
+            palette.base.opacity(0.6)
+            AsyncImage(url: page.thumbnailURL.map(largeArtwork), transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+            }
+            if let canvas, isAlbum {
+                FadingCanvas(canvas: canvas)
+            }
+        }
+        .frame(width: sleeve, height: sleeve)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
+        .padding(.top, 8)
+    }
+
     /// Artist (ArtistHeader, PageBackground): the photo, or Apple's clip, the
     /// page's width and a little taller, dissolving into the page colour;
     /// Apple's title logo over its foot where there is one, the name until it
@@ -262,7 +301,7 @@ struct BrowseView: View {
                 ZStack(alignment: .bottom) {
                     Color.clear.frame(height: max(artHeight + 44 - 64, 0))
                     ArtistTitle(name: page.title, logo: appleArt?.logoURL, aspect: appleArt?.logoAspect ?? 1,
-                                width: width, artHeight: artHeight)
+                                signature: signature, width: width, artHeight: artHeight)
                 }
             }
             if !page.meta.isEmpty || !page.subtitle.isEmpty {
@@ -310,6 +349,31 @@ struct BrowseView: View {
         var credit: String?
         var songs: Int
         var allowed: Bool
+    }
+
+    private struct SignatureLookup: Equatable {
+        var title: String?
+        var settled: Bool
+        var enabled: Bool
+        var base: String
+    }
+
+    /// The artist's signature, asked again a few times: a sleeping self-hosted
+    /// API can take most of a minute to wake.
+    private func lookUpSignature() async {
+        guard isArtist, let page else { return }
+        guard let base = ArtistSignatures.effectiveBase(enabled: signaturesOn, base: signaturesBase) else {
+            signature = nil
+            return
+        }
+        for wait in [0, 5, 15, 30] {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return }
+            if let found = await ArtistSignatures.signature(for: page.title, base: base) {
+                signature = found
+                return
+            }
+        }
     }
 
     /// An album's clip from the same lookups the player uses; an artist's
@@ -651,11 +715,29 @@ private struct ArtistTitle: View {
     let name: String
     let logo: URL?
     let aspect: Double
+    var signature: ArtistSignature? = nil
     let width: CGFloat
     let artHeight: CGFloat
+    @State private var signatureShown = false
 
     var body: some View {
-        if let logo {
+        if logo == nil, let signature {
+            // A panoramic ink strip, drawn at 70 % of a title logo's size;
+            // the name stays until it has drawn.
+            let ratio = CGFloat(min(max(signature.aspect, 0.4), 6))
+            let height = min(width * 0.82 / ratio, artHeight * 0.30) * 0.7
+            ZStack {
+                if !signatureShown { nameText }
+                VStack(spacing: 6) {
+                    SignatureImage(signature: signature, onShown: { signatureShown = true })
+                        .frame(width: height * ratio, height: height)
+                    if signatureShown { SignedBy(name: name, alignment: .center) }
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 20)
+                .opacity(signatureShown ? 1 : 0)
+            }
+        } else if let logo {
             let ratio = CGFloat(min(max(aspect, 0.4), 6))
             let height = min(width * 0.82 / ratio, artHeight * 0.30)
             AsyncImage(url: logo, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
@@ -814,7 +896,10 @@ private struct AboutBlurb: View {
     let tint: Color
     var subscribers: String? = nil
     var listeners: String? = nil
+    var signature: ArtistSignature? = nil
+    var signer = ""
     @State private var expanded = false
+    @State private var signatureShown = false
     @State private var fullHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
 
@@ -838,6 +923,13 @@ private struct AboutBlurb: View {
                     }
                 }
                 .padding(.top, text.isEmpty ? 4 : 12)
+            }
+            if let signature {
+                SignatureImage(signature: signature, onShown: { signatureShown = true })
+                    .frame(width: 56 * CGFloat(min(max(signature.aspect, 0.4), 6)), height: 56)
+                    .padding(.top, 20)
+                    .padding(.bottom, 6)
+                if signatureShown { SignedBy(name: signer, alignment: .leading) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

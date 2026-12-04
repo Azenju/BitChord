@@ -68,6 +68,9 @@ struct RootView: View {
     /// The tabs opened so far: each is built the first time it is shown and
     /// then kept, so it comes back where it was left.
     @State private var opened: Set<TabID> = [.home]
+    @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
+    @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
+    @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
 
     /// The pages under the floating bar (GlassNavBar.kt). The system tab bar
     /// is not used: the bar folds with the now playing controls into one row,
@@ -85,6 +88,18 @@ struct RootView: View {
                             .allowsHitTesting(tab == item.id)
                             .accessibilityHidden(tab != item.id)
                     }
+                }
+            }
+            .overlay(alignment: .top) {
+                // "Flou progressif": the pages blur away under the status bar.
+                if progressiveBlur && liquidGlass && !reduceDynamicBlur {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .mask(LinearGradient(colors: [.black, .black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+                        .frame(height: proxy.safeAreaInsets.top + 18)
+                        .offset(y: -proxy.safeAreaInsets.top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .overlay(alignment: .bottom) {

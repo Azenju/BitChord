@@ -7,26 +7,58 @@ import UIKit
 
 extension View {
     /// Liquid Glass in `shape`; a thin material with a light rim before iOS 26.
-    @ViewBuilder
     func glass<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint), in: shape)
-        } else {
-            self
-                .background {
-                    shape.fill(.ultraThinMaterial)
-                    if let tint { shape.fill(tint.opacity(0.35)) }
-                }
-                .overlay(shape.stroke(LinearGradient(
-                    colors: [.white.opacity(0.42), .white.opacity(0.12)],
-                    startPoint: .top, endPoint: .bottom
-                ), lineWidth: 1))
-        }
+        modifier(GlassSurface(shape: shape, tint: tint, interactive: interactive))
     }
 
     /// Glass in a capsule.
     func glassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {
         glass(Capsule(), tint: tint, interactive: interactive)
+    }
+}
+
+/// The glass itself, following the appearance settings as they change.
+private struct GlassSurface<S: Shape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+    @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
+    @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
+    @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceDynamicBlur {
+            // "Réduire le flou dynamique": a solid fill in place of frosted glass.
+            content
+                .background {
+                    shape.fill(Theme.surfaceVariant)
+                    if let tint { shape.fill(tint.opacity(0.35)) }
+                }
+                .overlay(shape.stroke(Theme.outline, lineWidth: 1))
+        } else if #available(iOS 26.0, *) {
+            if liquidGlass {
+                // "Meilleures performances du verre": the glass no longer reacts to touch.
+                content.glassEffect(interactive && !glassPerformance ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint),
+                                    in: shape)
+            } else {
+                frosted(content)
+            }
+        } else {
+            frosted(content)
+        }
+    }
+
+    /// The frosted material with a light rim: glass before iOS 26, or with "Verre liquide" off.
+    private func frosted(_ content: Content) -> some View {
+        content
+            .background {
+                shape.fill(.ultraThinMaterial)
+                if let tint { shape.fill(tint.opacity(0.35)) }
+            }
+            .overlay(shape.stroke(LinearGradient(
+                colors: [.white.opacity(0.42), .white.opacity(0.12)],
+                startPoint: .top, endPoint: .bottom
+            ), lineWidth: 1))
     }
 }
 

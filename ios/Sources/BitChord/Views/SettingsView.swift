@@ -37,7 +37,10 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .playback: return [.loudness, .loudnessSpeaker, .skipSilence, .spatialAudio, .equalizer]
         case .content: return [.hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
-        case .appearance: return [.showTotalDuration, .animatedCover, .hideLyricsPreview, .lyricsSources]
+        case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .glassPerformance,
+                                  .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
+                                  .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
+                                  .lyricsSources, .translationLanguage]
         case .localMusic: return [.localFolder, .allAudioFolders, .filterNonMusic]
         case .storage: return [.imageCache, .listeningHistory]
         case .yourData: return [.replay, .exportData, .importData]
@@ -51,7 +54,9 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker, skipSilence, spatialAudio, equalizer
     case hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
-    case showTotalDuration, animatedCover, hideLyricsPreview, lyricsSources
+    case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, glassPerformance, progressiveBlur
+    case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
+    case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
     case localFolder, allAudioFolders, filterNonMusic
     case imageCache, listeningHistory
     case replay, exportData, importData
@@ -71,6 +76,20 @@ enum SettingsRowID: String, Identifiable {
         case .hideTopPicks: return ["Masquer Top Picks pour vous", "top picks", "recommandations", "accueil"]
         case .hideHomeMoods: return ["Masquer Trouvez votre humeur", "humeur", "mood", "accueil"]
         case .squareVideos: return ["Miniatures vidéo carrées", "vidéo", "miniature", "pochette", "lecteur"]
+        case .theme: return ["Thème", "mode sombre", "mode clair", "dark", "light"]
+        case .font: return ["Police", "typographie", "sf pro", "classique"]
+        case .reduceAnimation: return ["Réduire les animations", "mouvement", "animation"]
+        case .reduceDynamicBlur: return ["Réduire le flou dynamique", "flou", "performance", "verre"]
+        case .liquidGlass: return ["Verre liquide", "verre", "flou", "liquid glass"]
+        case .glassPerformance: return ["Meilleures performances du verre", "verre", "performance", "lag"]
+        case .progressiveBlur: return ["Flou progressif", "flou", "barre d'état", "haut"]
+        case .fullBleedArtwork: return ["Pochette plein écran", "pochette", "lecteur"]
+        case .fullBleedDetail: return ["Pochette d'album/playlist plein écran", "pochette", "album", "playlist"]
+        case .playerTheme: return ["Thème du lecteur", "fond", "lecteur", "dégradé", "classique", "simple", "flou"]
+        case .artistSignatures: return ["Signatures d'artistes", "signature", "artiste", "logo"]
+        case .signatureURL: return ["URL de l'API de signatures", "signature", "api", "url"]
+        case .lyricsBlur: return ["Flouter les paroles non actives", "paroles", "flou"]
+        case .translationLanguage: return ["Langue de traduction", "paroles", "traduire", "traduction"]
         case .showTotalDuration: return ["Afficher la durée totale", "barre", "temps restant", "durée"]
         case .animatedCover: return ["Pochette animée", "canvas", "vidéo", "données mobiles", "cellulaire"]
         case .hideLyricsPreview: return ["Masquer les paroles", "paroles", "aperçu", "lyrics"]
@@ -311,6 +330,18 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.hideHomeMoods) private var hideHomeMoods = false
     @AppStorage(AppPrefs.squareVideoThumbnails) private var squareVideos = false
     @AppStorage(AppPrefs.showTotalDuration) private var showTotalDuration = false
+    @AppStorage(AppPrefs.theme) private var theme = "dark"
+    @AppStorage(AppPrefs.font) private var font = "default"
+    @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
+    @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
+    @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
+    @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
+    @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
+    @AppStorage(AppPrefs.fullBleedArtwork) private var fullBleedArtwork = true
+    @AppStorage(AppPrefs.fullBleedDetailArtwork) private var fullBleedDetail = false
+    @AppStorage(AppPrefs.playerTheme) private var playerTheme = "default"
+    @AppStorage(AppPrefs.signaturesEnabled) private var signaturesOn = false
+    @AppStorage(AppPrefs.signaturesURL) private var signaturesBase = ""
     @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
     @AppStorage(AppPrefs.showListenTogetherButton) private var listenTogetherButton = false
     @AppStorage(AppPrefs.hideSongStatus) private var hideSongStatus = false
@@ -353,6 +384,109 @@ struct SettingsRowView: View {
         case .squareVideos:
             SettingsToggle(icon: "square.grid.2x2", title: "Miniatures vidéo carrées",
                            subtitle: "Affiche les clips en carré partout, lecteur compris", isOn: $squareVideos)
+        case .theme:
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsLabel(icon: "circle.lefthalf.filled", title: "Thème")
+                Picker("Thème", selection: $theme) {
+                    Text("Système").tag("system")
+                    Text("Clair").tag("light")
+                    Text("Sombre").tag("dark")
+                }
+                .pickerStyle(.segmented)
+                .padding(.leading, 40)
+            }
+            .padding(.vertical, 4)
+        case .font:
+            NavigationLink {
+                FontChoicePage(selection: $font)
+            } label: {
+                SettingsLabel(icon: "textformat", title: "Police",
+                              subtitle: AppFontChoice(rawValue: font)?.detail ?? AppFontChoice.standard.detail,
+                              value: (AppFontChoice(rawValue: font) ?? .standard).label)
+            }
+        case .reduceAnimation:
+            SettingsToggle(icon: "figure.walk.motion", title: "Réduire les animations",
+                           subtitle: "Fige le dégradé du lecteur principal au lieu de le faire dériver",
+                           isOn: $reduceAnimation)
+        case .reduceDynamicBlur:
+            SettingsToggle(icon: "drop.triangle", title: "Réduire le flou dynamique",
+                           subtitle: "Remplace le verre dépoli par des couleurs unies dans toute l'application",
+                           isOn: $reduceDynamicBlur)
+        case .liquidGlass:
+            if #available(iOS 26.0, *) {
+                SettingsToggle(icon: "sparkles", title: "Verre liquide",
+                               subtitle: "Le verre réfracté d'iOS 26 sur la barre flottante et les boutons du lecteur",
+                               isOn: $liquidGlass)
+            } else {
+                SettingsLabel(icon: "sparkles", title: "Verre liquide", subtitle: "Nécessite iOS 26")
+                    .opacity(0.5)
+            }
+        case .glassPerformance:
+            // Each qualifies the glass, so only while it is on.
+            if #available(iOS 26.0, *) {
+                if liquidGlass && !reduceDynamicBlur {
+                    Toggle("Meilleures performances du verre", isOn: $glassPerformance)
+                        .padding(.leading, 40)
+                }
+            }
+        case .progressiveBlur:
+            if #available(iOS 26.0, *) {
+                if liquidGlass && !reduceDynamicBlur {
+                    Toggle("Flou progressif", isOn: $progressiveBlur)
+                        .padding(.leading, 40)
+                }
+            }
+        case .fullBleedArtwork:
+            SettingsToggle(icon: "arrow.up.left.and.arrow.down.right", title: "Pochette plein écran",
+                           subtitle: "Étend la pochette jusqu'aux bords du lecteur au lieu d'un carré",
+                           isOn: $fullBleedArtwork)
+        case .fullBleedDetail:
+            SettingsToggle(icon: "arrow.up.left.and.arrow.down.right", title: "Pochette d'album/playlist plein écran",
+                           subtitle: "Étend les pochettes d'albums et de playlists jusqu'aux bords de la page au lieu d'un cadre",
+                           isOn: $fullBleedDetail)
+        case .playerTheme:
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsLabel(icon: "circle.hexagongrid", title: "Thème du lecteur",
+                              subtitle: PlayerThemeChoice(rawValue: playerTheme)?.detail ?? PlayerThemeChoice.standard.detail)
+                Picker("Thème du lecteur", selection: $playerTheme) {
+                    ForEach(PlayerThemeChoice.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.leading, 40)
+            }
+            .padding(.vertical, 4)
+        case .artistSignatures:
+            SettingsToggle(icon: "signature", title: "Signatures d'artistes",
+                           subtitle: "Affiche une signature manuscrite quand Apple Music n'a pas de logo de titre",
+                           isOn: Binding(get: { signaturesOn }, set: { signaturesOn = $0; ArtistSignatures.clear() }))
+        case .signatureURL:
+            if signaturesOn {
+                NavigationLink {
+                    SignatureAPIPage(base: $signaturesBase)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("URL de l'API de signatures")
+                        Text(ArtistSignatures.isValidBase(signaturesBase) ? ArtistSignatures.normalizeBase(signaturesBase)
+                             : "Non configuré — touchez pour définir l'URL de l'API")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 40)
+            }
+        case .lyricsBlur:
+            SettingsToggle(icon: "camera.filters", title: "Flouter les paroles non actives",
+                           subtitle: "Garde l'attention sur la ligne actuelle", isOn: $lyrics.blurInactive)
+        case .translationLanguage:
+            Picker(selection: $lyrics.translationLanguage) {
+                ForEach(LyricsSettings.languages, id: \.code) { language in
+                    Text(language.name).tag(language.code)
+                }
+            } label: {
+                SettingsLabel(icon: "character.bubble", title: "Langue de traduction")
+            }
+            .pickerStyle(.navigationLink)
         case .showTotalDuration:
             SettingsToggle(icon: "timer", title: "Afficher la durée totale",
                            subtitle: "Affiche la durée complète du titre au lieu du temps restant",
@@ -517,6 +651,141 @@ extension SettingsRowView {
             return url
         } catch {
             return nil
+        }
+    }
+}
+
+/// "Police" (SettingsChoiceKind.FONT): the two cuts, the one in force ticked.
+enum AppFontChoice: String, CaseIterable, Identifiable {
+    case standard = "default", legacy
+
+    var id: String { rawValue }
+    var label: String { self == .standard ? "Par défaut" : "Classique" }
+    var detail: String {
+        self == .standard ? "SF Pro Display · Graisses d'Apple Music" : "SF Pro Display · Graisses épaisses d'origine"
+    }
+}
+
+/// "Thème du lecteur" (PlayerTheme).
+enum PlayerThemeChoice: String, CaseIterable, Identifiable {
+    case standard = "default", simple, legacy
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: return "Par défaut"
+        case .simple: return "Simple"
+        case .legacy: return "Classique"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .standard: return "Les couleurs de la pochette se prolongent en dessous"
+        case .simple: return "La pochette floutée derrière tout le lecteur"
+        case .legacy: return "Restaure les formes colorées animées de la v1.5"
+        }
+    }
+}
+
+struct FontChoicePage: View {
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(AppFontChoice.allCases) { choice in
+                    Button {
+                        selection = choice.rawValue
+                        dismiss()
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(choice.label)
+                                    .font(.system(size: 17, weight: choice == .legacy ? .semibold : .regular))
+                                    .foregroundStyle(.primary)
+                                Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if selection == choice.rawValue {
+                                Image(systemName: "checkmark").foregroundStyle(Theme.primary)
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                Text("Classique rétablit la typographie plus épaisse et plus serrée que l'app utilisait avant de s'aligner sur Apple Music. Elle s'applique en quittant les paramètres.")
+            }
+        }
+        .navigationTitle("Police")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// "URL de l'API de signatures" (SignatureApiEditor): the base, tested
+/// against its health check before it is kept.
+struct SignatureAPIPage: View {
+    @Binding var base: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var testing = false
+    @State private var status: String?
+    @State private var failed = false
+
+    var body: some View {
+        List {
+            Section {
+                TextField("https://signatures.example.com", text: $draft)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(testing)
+            } footer: {
+                Text(status ?? "Affiche une signature manuscrite quand Apple Music n'a pas de logo de titre")
+                    .foregroundStyle(failed ? Theme.accentRed : .secondary)
+            }
+            Section {
+                Button {
+                    save()
+                } label: {
+                    HStack {
+                        Text("Enregistrer")
+                        if testing { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(testing || !ArtistSignatures.isValidBase(draft))
+                if !base.isEmpty {
+                    Button("Supprimer", role: .destructive) {
+                        base = ""
+                        ArtistSignatures.clear()
+                        dismiss()
+                    }
+                    .disabled(testing)
+                }
+            }
+        }
+        .navigationTitle("URL de l'API de signatures")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { draft = base }
+    }
+
+    private func save() {
+        let normalized = ArtistSignatures.normalizeBase(draft)
+        testing = true
+        failed = false
+        status = nil
+        Task { @MainActor in
+            let ok = await ArtistSignatures.checkHealth(normalized)
+            testing = false
+            if ok {
+                base = normalized
+                ArtistSignatures.clear()
+                Navigator.shared.show("Connecté")
+                dismiss()
+            } else {
+                failed = true
+                status = "Impossible de joindre l'API à cette URL"
+            }
         }
     }
 }

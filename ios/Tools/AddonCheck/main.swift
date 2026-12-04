@@ -575,5 +575,28 @@ balanceDSP.configure(sampleRate: 48_000, channels: 2)
 let balanced = sinePeak(balanceDSP, hz: 440, channels: 2)
 check(balanced[0] > 0.24 && balanced[1] < 0.001, "eq: balance all the way left silences the right: \(balanced)")
 
+// Artist signatures
+check(ArtistSignatures.normalizeBase("  https://sig.example.com/// ") == "https://sig.example.com"
+      && ArtistSignatures.isValidBase("https://a.b") && !ArtistSignatures.isValidBase("ftp://a.b") && !ArtistSignatures.isValidBase(""),
+      "signatures: base urls")
+check(ArtistSignatures.effectiveBase(enabled: false, base: "https://a.b") == nil
+      && ArtistSignatures.effectiveBase(enabled: true, base: "https://a.b/") == "https://a.b",
+      "signatures: the base is asked only when on")
+check(ArtistSignatures.key("Beyoncé!", base: "https://a.b") == ArtistSignatures.key("beyonce", base: "https://a.b/"),
+      "signatures: names fold")
+let signatureAnswer = #"""
+{"signatures":[
+ {"asset":{"url":"https://cdn.example.com/a.png","width":400,"height":400},"license":{"status":"known"},"verification":"verified"},
+ {"asset":{"url":"https://cdn.example.com/b.svg?v=2","width":900,"height":300},"license":{"status":"known"},"verification":"unverified"},
+ {"original_url":"https://cdn.example.com/c.svg","license":{"status":"unknown"},"verification":"artist_verified"}
+]}
+"""#
+let signaturePick = ArtistSignatures.parse(Data(signatureAnswer.utf8))
+check(signaturePick?.imageURL.absoluteString == "https://cdn.example.com/b.svg?v=2" && signaturePick?.isVector == true
+      && signaturePick.map { abs($0.aspect - 3) < 0.001 } == true,
+      "signatures: a known licence and a vector win: \(String(describing: signaturePick))")
+check(ArtistSignatures.parse(Data(#"{"matches":[{"name":"A"},{"name":"B"}]}"#.utf8)) == nil,
+      "signatures: an ambiguous name gives nothing")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

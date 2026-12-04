@@ -21,6 +21,19 @@ enum AppPrefs {
 
     // Miscellaneous
     static let hideVolumeBar = "player.hideVolumeBar"
+    static let theme = "appearance.theme"
+    static let font = "appearance.font"
+    static let reduceAnimation = "appearance.reduceAnimation"
+    static let reduceDynamicBlur = "appearance.reduceDynamicBlur"
+    /// iOS 26's own glass; off, the frosted material of earlier versions.
+    static let liquidGlass = "appearance.liquidGlass"
+    static let glassPerformance = "appearance.glassPerformance"
+    static let progressiveBlur = "appearance.progressiveBlur"
+    static let fullBleedDetailArtwork = "detail.fullBleedArtwork"
+    static let signaturesEnabled = "appearance.signatures"
+    static let signaturesURL = "appearance.signaturesURL"
+    static let fullBleedArtwork = "player.fullBleedArtwork"
+    static let playerTheme = "player.theme"
     static let showListenTogetherButton = "player.showListenTogetherButton"
     static let hideSongStatus = "player.hideSongStatus"
     static let showNerdStats = "player.showNerdStats"

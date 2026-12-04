@@ -181,7 +181,9 @@ struct HomeView: View {
             }
         }
         .navigationDestination(isPresented: $showMoods) { MoodGridPage() }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings, onDismiss: {
+            NotificationCenter.default.post(name: Typo.settingsClosed, object: nil)
+        }) { SettingsView() }
         .refreshable {
             loadTopPicks()
             await feed.refresh(signedIn: account.isSignedIn)

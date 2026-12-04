@@ -44,28 +44,51 @@ enum Theme {
 /// cut lighter than it names to match Apple Music; the iPhone's own SF Pro
 /// is used here at those drawn weights.
 enum Typo {
-    static let displayLarge = Font.system(size: 34, weight: .bold)
-    static let headlineLarge = Font.system(size: 30, weight: .bold)
-    static let headlineMedium = Font.system(size: 22, weight: .semibold)
-    static let titleLarge = Font.system(size: 20, weight: .semibold)
-    static let titleMedium = Font.system(size: 16, weight: .medium)
+    /// "Classique" (AppFont.LEGACY): every weight one cut heavier, as the app
+    /// drew it before it matched Apple Music.
+    static var legacy: Bool { UserDefaults.standard.string(forKey: AppPrefs.font) == "legacy" }
+
+    /// Posted on leaving the settings: the pages are drawn again in the font chosen there.
+    static let settingsClosed = Notification.Name("appearance.settingsClosed")
+
+    private static func font(_ size: CGFloat, _ weight: Font.Weight) -> Font {
+        Font.system(size: size, weight: legacy ? heavier(weight) : weight)
+    }
+
+    private static func heavier(_ weight: Font.Weight) -> Font.Weight {
+        switch weight {
+        case .regular: return .medium
+        case .medium: return .semibold
+        case .semibold: return .bold
+        case .bold: return .heavy
+        default: return weight
+        }
+    }
+
+    static var displayLarge: Font { font(34, .bold) }
+    static var headlineLarge: Font { font(30, .bold) }
+    static var headlineMedium: Font { font(22, .semibold) }
+    static var titleLarge: Font { font(20, .semibold) }
+    static var titleMedium: Font { font(16, .medium) }
     /// Material's default titleSmall (14, W500), drawn a cut lighter.
-    static let titleSmall = Font.system(size: 14, weight: .regular)
-    static let bodyLarge = Font.system(size: 16, weight: .regular)
-    static let bodyMedium = Font.system(size: 14, weight: .regular)
+    static var titleSmall: Font { font(14, .regular) }
+    static var bodyLarge: Font { font(16, .regular) }
+    static var bodyMedium: Font { font(14, .regular) }
     /// Material's default labelLarge (14, W500), drawn a cut lighter.
-    static let labelLarge = Font.system(size: 14, weight: .regular)
-    static let labelMedium = Font.system(size: 12, weight: .medium)
-    static let labelSmall = Font.system(size: 11, weight: .medium)
+    static var labelLarge: Font { font(14, .regular) }
+    static var labelMedium: Font { font(12, .medium) }
+    static var labelSmall: Font { font(11, .medium) }
 
     /// A FontWeight as the Android app names it, drawn one cut lighter.
     static func weight(_ w: Int) -> Font.Weight {
+        let drawn: Font.Weight
         switch w {
-        case 800...: return .bold
-        case 700..<800: return .semibold
-        case 600..<700: return .medium
-        default: return .regular
+        case 800...: drawn = .bold
+        case 700..<800: drawn = .semibold
+        case 600..<700: drawn = .medium
+        default: drawn = .regular
         }
+        return legacy ? heavier(drawn) : drawn
     }
 }
 

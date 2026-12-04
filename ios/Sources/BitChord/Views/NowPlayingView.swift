@@ -19,6 +19,9 @@ struct NowPlayingView: View {
     @AppStorage(AppPrefs.showListenTogetherButton) private var showPartyButton = false
     @ObservedObject private var party = ListenTogether.shared
     @State private var partyPage = false
+    @AppStorage(AppPrefs.fullBleedArtwork) private var fullBleed = true
+    @AppStorage(AppPrefs.playerTheme) private var playerTheme = "default"
+    @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
     @State private var partyMembers = false
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
@@ -44,15 +47,27 @@ struct NowPlayingView: View {
         GeometryReader { geo in
             let width = geo.size.width
             ZStack(alignment: .top) {
-                PlayerBackdrop(image: player.artworkImage, palette: palette)
+                PlayerBackdrop(image: player.artworkImage, palette: palette, theme: playerTheme, still: reduceAnimation)
 
                 // The sleeve, edge to edge, fading out into the page; its clip
                 // over it, as tall as the clip is, the dissolve kept to the
                 // banner's own height.
                 ZStack(alignment: .top) {
-                    HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
-                        .frame(width: width, height: width)
-                        .opacity(clipShown || videoMode ? 0 : 1)
+                    Group {
+                        if fullBleed {
+                            HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
+                                .frame(width: width, height: width)
+                        } else {
+                            // "Pochette plein écran" off: the sleeve as a square, inset.
+                            HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage, fades: false)
+                                .frame(width: width - 48, height: width - 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                                .padding(.top, 40)
+                                .frame(width: width, height: width, alignment: .top)
+                        }
+                    }
+                    .opacity(clipShown || videoMode ? 0 : 1)
                     if let canvas {
                         let height = width / (clipAspect > 0 ? clipAspect : 1)
                         CanvasVideo(
@@ -538,6 +553,7 @@ func largeArtwork(_ url: URL) -> URL {
 private struct HeroArtwork: View {
     let url: URL?
     let image: UIImage?
+    var fades = true
 
     var body: some View {
         ZStack {
@@ -549,7 +565,7 @@ private struct HeroArtwork: View {
             }
         }
         .clipped()
-        .mask(BottomFadeMask(fraction: NowPlayingView.heroFade))
+        .mask(BottomFadeMask(fraction: fades ? NowPlayingView.heroFade : 0))
     }
 }
 
@@ -558,12 +574,29 @@ private struct HeroArtwork: View {
 private struct PlayerBackdrop: View {
     let image: UIImage?
     let palette: ArtPalette
+    /// "Thème du lecteur": default, simple (the sleeve blurred behind it all)
+    /// or legacy (v1.5's drifting colour shapes).
+    var theme = "default"
+    /// "Réduire les animations": the backdrop holds still.
+    var still = false
 
     var body: some View {
         ZStack {
             palette.base
-            if let image {
-                TimelineView(.animation(minimumInterval: 1 / 20)) { context in
+            if theme == "simple", let image {
+                GeometryReader { geo in
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .blur(radius: 60)
+                        .clipped()
+                        .opacity(0.8)
+                }
+            } else if theme == "legacy" {
+                MeshGradientBackground(palette: legacyPalette, paused: still)
+            } else if let image {
+                TimelineView(.animation(minimumInterval: 1 / 20, paused: still)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     GeometryReader { geo in
                         let side = max(geo.size.width, geo.size.height) * 1.5
@@ -582,6 +615,10 @@ private struct PlayerBackdrop: View {
                            startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
+    }
+
+    private var legacyPalette: MeshPalette {
+        MeshPalette(colors: [palette.base, palette.base.opacity(0.7), .white.opacity(0.25), palette.base.opacity(0.5), .black.opacity(0.6)])
     }
 }
 
