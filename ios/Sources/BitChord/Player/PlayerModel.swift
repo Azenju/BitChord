@@ -616,6 +616,9 @@ final class PlayerModel: ObservableObject {
             let message = Self.describe(error)
             MainActor.assumeIsolated { self?.streamFailed(message, url: streamURL) }
         }
+        AudioEffects.shared.attach(to: item, asset: asset, isHLS: stream.isHLS) { [weak self] _, end in
+            self?.silenceFound(endingAt: end)
+        }
         try? AVAudioSession.sharedInstance().setActive(true)
         player.replaceCurrentItem(with: item)
         applyLoudness()
@@ -671,6 +674,18 @@ final class PlayerModel: ObservableObject {
         } else {
             isLoading = false
             errorMessage = "Lecture impossible.\n" + playbackFailures.joined(separator: "\n")
+        }
+    }
+
+    /// "Ignorer les silences": a quiet second is jumped over, and quiet up to
+    /// the end of the track ends it. Not in a party, which plays as one.
+    private func silenceFound(endingAt end: Double) {
+        guard AudioEffects.shared.skipSilence, player.currentItem != nil, !ListenTogether.shared.inParty else { return }
+        let target = end + 0.25
+        if duration > 0, target >= duration - 0.5 {
+            itemDidFinish()
+        } else if target > livePosition {
+            player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
 

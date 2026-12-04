@@ -35,7 +35,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     var rows: [SettingsRowID] {
         switch self {
-        case .playback: return [.loudness, .loudnessSpeaker]
+        case .playback: return [.loudness, .loudnessSpeaker, .skipSilence, .spatialAudio, .equalizer]
         case .content: return [.hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
         case .appearance: return [.showTotalDuration, .animatedCover, .hideLyricsPreview, .lyricsSources]
         case .localMusic: return [.localFolder, .allAudioFolders, .filterNonMusic]
@@ -49,7 +49,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
 /// One row, with the words the search field finds it by (row(title, keywords…)).
 enum SettingsRowID: String, Identifiable {
-    case loudness, loudnessSpeaker
+    case loudness, loudnessSpeaker, skipSilence, spatialAudio, equalizer
     case hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
     case showTotalDuration, animatedCover, hideLyricsPreview, lyricsSources
     case localFolder, allAudioFolders, filterNonMusic
@@ -63,6 +63,9 @@ enum SettingsRowID: String, Identifiable {
         switch self {
         case .loudness: return ["Normalisation du volume", "loudness", "volume", "normaliser", "replaygain", "lufs"]
         case .loudnessSpeaker: return ["Désactiver sur le haut-parleur du téléphone", "loudness", "haut-parleur", "speaker"]
+        case .skipSilence: return ["Ignorer les silences", "silence", "blanc", "pause"]
+        case .spatialAudio: return ["Audio spatial", "spatial", "airpods", "dolby", "stéréo", "immersif"]
+        case .equalizer: return ["Égaliseur", "eq", "basses", "aigus", "balance", "préréglage"]
         case .hideRecents: return ["Masquer Récents", "récents", "historique", "accueil", "home"]
         case .hideHomeVideos: return ["Masquer les vidéos de l'accueil", "vidéo", "clip", "accueil", "home"]
         case .hideTopPicks: return ["Masquer Top Picks pour vous", "top picks", "recommandations", "accueil"]
@@ -315,6 +318,9 @@ struct SettingsRowView: View {
     @AppStorage(QueuePrefs.showHistoryKey) private var showQueueHistory = false
     @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
     @State private var cacheBytes = URLCache.shared.currentDiskUsage
+    @AppStorage(AudioEffects.skipSilenceKey) private var skipSilence = false
+    @AppStorage(AudioEffects.spatialKey) private var spatialAudio = false
+    @ObservedObject private var effects = AudioEffects.shared
     @State private var historyCleared = false
     @ObservedObject private var localMusic = LocalMusic.shared
     @State private var pickingFolder = false
@@ -369,6 +375,22 @@ struct SettingsRowView: View {
                 LyricsSettingsView()
             } label: {
                 SettingsLabel(icon: "text.quote", title: "Sources des paroles")
+            }
+        case .skipSilence:
+            SettingsToggle(icon: "forward.end", title: "Ignorer les silences",
+                           subtitle: "Coupe les silences de plus d'une seconde",
+                           isOn: Binding(get: { skipSilence }, set: { skipSilence = $0; AudioEffects.shared.setSkipSilence($0) }))
+        case .spatialAudio:
+            SettingsToggle(icon: "airpods", title: "Audio spatial",
+                           subtitle: "Élargit les pistes stéréo pour une expérience plus immersive (à partir du titre suivant)",
+                           isOn: $spatialAudio)
+        case .equalizer:
+            NavigationLink {
+                EqualizerView()
+            } label: {
+                SettingsLabel(icon: "slider.vertical.3", title: "Égaliseur",
+                              subtitle: "Façonne le son dans BitChord",
+                              value: effects.settings.enabled ? "Activé" : nil)
             }
         case .localFolder:
             Button { pickingFolder = true } label: {
@@ -445,6 +467,7 @@ struct SettingsRowView: View {
                     dataStatus = "Importé : \(restored.settings) réglages, \(restored.months) mois d'écoute"
                     LyricsSettings.shared.reload()
                     CanvasSettings.shared.reload()
+                    AudioEffects.shared.reload()
                 } catch {
                     dataStatus = "Import impossible : \(error.localizedDescription)"
                 }

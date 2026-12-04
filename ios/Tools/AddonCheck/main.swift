@@ -541,5 +541,39 @@ let spotifyCandidates = [
 check(SpotifyImport.best(spotifyCandidates, for: SpotifyImportTrack(title: "One More Time", artist: "Daft Punk"))?.videoId == "s2",
       "spotify: the song by the same artist wins")
 
+// Equaliser
+check(EqPreset.matching(EqPreset.rock.bands) == .rock && EqPreset.matching([1, 0, 0, 0, 0, 0, 0]) == .custom, "eq: presets by their bands")
+let boosted = EqCurve.manual([0, 0, 0, 6, 0, 0, 0])
+check(boosted.preampDb < -2.9 && boosted.preampDb > -3.1 && abs(boosted.responseDb(at: 1_000) - 6) < 0.1,
+      "eq: a 6 dB bell peaks at 6 dB and half of it is taken back: \(boosted.preampDb)")
+check(EqCurve.tone(x: 5, y: 0, focused: false).gainsDb[EqLayout.toneHigh] == 6 && EqLayout.label(14_000) == "14k" && EqLayout.label(60) == "60",
+      "eq: the tone pad and band labels")
+func sinePeak(_ dsp: EqualizerDSP, hz: Double, channels: Int = 1) -> [Float] {
+    let rate = 48_000.0, frames = 9_600
+    let buffers = (0..<channels).map { _ in (0..<frames).map { Float(0.25 * sin(2 * Double.pi * hz * Double($0) / rate)) } }
+    var peaks = [Float](repeating: 0, count: channels)
+    let pointers = (0..<channels).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: frames) }
+    for channel in 0..<channels { pointers[channel].initialize(from: buffers[channel], count: frames) }
+    dsp.process(pointers, frames: frames)
+    for channel in 0..<channels {
+        for frame in (frames / 2)..<frames { peaks[channel] = max(peaks[channel], abs(pointers[channel][frame])) }
+        pointers[channel].deallocate()
+    }
+    return peaks
+}
+let flatDSP = EqualizerDSP()
+flatDSP.configure(sampleRate: 48_000, channels: 1)
+check(abs(sinePeak(flatDSP, hz: 1_000)[0] - 0.25) < 0.001, "eq: flat leaves the audio alone")
+let bellDSP = EqualizerDSP()
+bellDSP.setTarget(EqCurve.manual([0, 0, 0, 6, 0, 0, 0]), balance: 0)
+bellDSP.configure(sampleRate: 48_000, channels: 1)
+let bellPeak = sinePeak(bellDSP, hz: 1_000)[0]
+check(abs(bellPeak - Float(0.25 * pow(10, 3.0 / 20))) < 0.01, "eq: +6 dB at 1 kHz less 3 dB make-up is +3 dB: \(bellPeak)")
+let balanceDSP = EqualizerDSP()
+balanceDSP.setTarget(.flat, balance: -1)
+balanceDSP.configure(sampleRate: 48_000, channels: 2)
+let balanced = sinePeak(balanceDSP, hz: 440, channels: 2)
+check(balanced[0] > 0.24 && balanced[1] < 0.001, "eq: balance all the way left silences the right: \(balanced)")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)
