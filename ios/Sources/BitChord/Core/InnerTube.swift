@@ -51,6 +51,12 @@ struct ClientInfo {
         userAgent: webUserAgent, origin: musicOrigin
     )
 
+    /// youtube.com in a browser: the plain YouTube search.
+    static let web = ClientInfo(
+        name: "WEB", id: "1", version: "2.20260707.00.00",
+        userAgent: webUserAgent, origin: wwwOrigin
+    )
+
     static let visionOS01 = ClientInfo(
         name: "VISIONOS", id: "101", version: "0.1",
         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
@@ -308,12 +314,18 @@ final class InnerTube: @unchecked Sendable {
     func searchPage(_ query: String, filter: SearchFilter, anonymous: Bool = false) async throws -> SearchPage {
         var extra: [String: Any] = ["query": query]
         if let params = filter.params { extra["params"] = params }
+        if filter == .youtube {
+            return Parser.youtubeSearch(try await post("search", client: .web, host: ClientInfo.wwwOrigin, extra: extra))
+        }
         let json = try await post("search", anonymous: anonymous, extra: extra)
         return Parser.searchPage(json, includeVideos: filter == .videos)
     }
 
     /// The next page of a search, asked only when the list reaches its end.
     func searchContinuation(_ token: String, filter: SearchFilter) async throws -> SearchPage {
+        if filter == .youtube {
+            return Parser.youtubeSearch(try await post("search", client: .web, host: ClientInfo.wwwOrigin, extra: ["continuation": token]))
+        }
         let json = try await post(
             "search",
             query: [("ctoken", token), ("continuation", token), ("type", "next")],

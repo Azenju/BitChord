@@ -226,6 +226,78 @@ enum Parser {
         return SearchPage(rows: out, continuation: continuationToken(root))
     }
 
+    /// The videos of a plain YouTube search (WEB client), in page order:
+    /// the classic `videoRenderer` and the newer `lockupViewModel`. Every row
+    /// is a video; a channel's " - Topic" suffix is dropped from the credit.
+    static func youtubeSearch(_ root: JSON) -> SearchPage {
+        var seen = Set<String>()
+        var out: [SearchResult] = []
+        func add(_ song: Song?) {
+            guard let song, seen.insert("v:\(song.videoId)").inserted else { return }
+            out.append(.track(song))
+        }
+        func walk(_ node: Any) {
+            if let dict = node as? JSON {
+                if let video = dict["videoRenderer"] as? JSON { add(webVideo(video)); return }
+                if let lockup = dict["lockupViewModel"] as? JSON { add(webLockup(lockup)); return }
+                // Shorts and "people also watched" carousels are not what was searched.
+                for (key, value) in dict where key != "reelShelfRenderer" && key != "shelfRenderer" { walk(value) }
+            } else if let array = node as? [Any] {
+                for element in array { walk(element) }
+            }
+        }
+        walk(root)
+        return SearchPage(rows: out, continuation: continuationToken(root))
+    }
+
+    static func webChannelName(_ name: String) -> String {
+        name.hasSuffix(" - Topic") ? String(name.dropLast(8)) : name
+    }
+
+    private static func webThumbnail(_ thumbnails: [JSON], _ videoId: String) -> URL? {
+        let best = thumbnails.max { ($0.int("width") ?? 0) < ($1.int("width") ?? 0) }?.s("url")
+        return URL(string: best.map { $0.components(separatedBy: "?").first ?? $0 } ?? "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
+    }
+
+    static func webVideo(_ video: JSON) -> Song? {
+        guard let id = video.s("videoId"), !id.isEmpty,
+              let title = video.o("title")?.runsText, !title.isEmpty else { return nil }
+        // A live stream has no length and nothing to loop or queue after.
+        guard let length = video.o("lengthText")?.runsText, !length.isEmpty else { return nil }
+        let owner = video.o("ownerText") ?? video.o("longBylineText") ?? video.o("shortBylineText")
+        let channel = owner?.a("runs").first
+        return Song(
+            videoId: id,
+            title: title,
+            artist: webChannelName(channel?.s("text") ?? "YouTube"),
+            thumbnailURL: webThumbnail(video.o("thumbnail")?.a("thumbnails") ?? [], id),
+            durationText: length,
+            isVideo: true,
+            artistId: channel?.o("navigationEndpoint")?.o("browseEndpoint")?.s("browseId")
+        )
+    }
+
+    static func webLockup(_ lockup: JSON) -> Song? {
+        guard lockup.s("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO",
+              let id = lockup.s("contentId"), !id.isEmpty else { return nil }
+        let metadata = lockup.o("metadata")?.o("lockupMetadataViewModel")
+        guard let title = metadata?.o("title")?.s("content"), !title.isEmpty else { return nil }
+        let parts = metadata?.o("metadata")?.o("contentMetadataViewModel")?.a("metadataRows")
+            .flatMap { $0.a("metadataParts") } ?? []
+        let channel = parts.first?.o("text")?.s("content")
+        let image = lockup.o("contentImage")?.o("thumbnailViewModel")
+        let badges = deep(image ?? [:], "thumbnailBadgeViewModel").compactMap { $0.s("text") }
+        guard let length = badges.first(where: { $0.contains(":") }) else { return nil }
+        return Song(
+            videoId: id,
+            title: title,
+            artist: webChannelName(channel ?? "YouTube"),
+            thumbnailURL: webThumbnail(image?.o("image")?.a("sources") ?? [], id),
+            durationText: length,
+            isVideo: true
+        )
+    }
+
     /// A result row that opens a page (parseBrowseItem).
     static func searchBrowseItem(_ renderer: JSON) -> BrowseItem? {
         guard let endpoint = renderer.o("navigationEndpoint")?.o("browseEndpoint"),

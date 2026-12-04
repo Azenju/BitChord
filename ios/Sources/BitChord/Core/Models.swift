@@ -138,6 +138,9 @@ struct BrowseRoute: Hashable {
 enum SearchFilter: String, CaseIterable, Identifiable {
     /// The mixed page: songs, artists, albums and playlists.
     case all, songs, videos, albums, artists, playlists, library
+    /// Plain YouTube, not YouTube Music: uploads its catalogue does not list.
+    /// Not in the Android app; asked for on iOS.
+    case youtube
 
     var id: String { rawValue }
 
@@ -150,6 +153,7 @@ enum SearchFilter: String, CaseIterable, Identifiable {
         case .artists: "Artistes"
         case .playlists: "Playlists"
         case .library: "Bibliothèque"
+        case .youtube: "YouTube"
         }
     }
 
@@ -163,6 +167,8 @@ enum SearchFilter: String, CaseIterable, Identifiable {
         case .artists: "EgWKAQIgAWoKEAkQChAFEAMQBA=="
         case .playlists: "EgWKAQIoAWoKEAkQChAFEAMQBA=="
         case .library: "agIYBA=="
+        // YouTube's own "Type: Video" filter, so channels, playlists and Shorts stay out.
+        case .youtube: "EgIQAQ=="
         }
     }
 

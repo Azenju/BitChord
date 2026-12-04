@@ -329,5 +329,33 @@ check(MusicLink.parse("https://www.youtube.com/watch?v=col4Krj-05Y") == .track("
       && MusicLink.parse("daft punk") == nil && MusicLink.parse("https://example.com/watch?v=x") == nil,
       "links: YouTube and YouTube Music links read")
 
+// Plain YouTube search (WEB client)
+let webSearch = Parser.youtubeSearch(json("""
+{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
+ {"itemSectionRenderer":{"contents":[
+  {"videoRenderer":{"videoId":"col4Krj-05Y","title":{"runs":[{"text":"Un son"}]},
+    "ownerText":{"runs":[{"text":"Artiste - Topic","navigationEndpoint":{"browseEndpoint":{"browseId":"UCx"}}}]},
+    "lengthText":{"simpleText":"3:12"},
+    "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/col4Krj-05Y/a.jpg?sqp=1","width":360},{"url":"https://i.ytimg.com/vi/col4Krj-05Y/b.jpg","width":720}]}}},
+  {"videoRenderer":{"videoId":"live1","title":{"runs":[{"text":"En direct"}]},"ownerText":{"runs":[{"text":"Chaîne"}]}}},
+  {"reelShelfRenderer":{"items":[{"videoRenderer":{"videoId":"short1","title":{"runs":[{"text":"Short"}]},"lengthText":{"simpleText":"0:30"}}}]}},
+  {"lockupViewModel":{"contentId":"lock1","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+    "contentImage":{"thumbnailViewModel":{"image":{"sources":[{"url":"https://i.ytimg.com/vi/lock1/c.jpg","width":480}]},
+      "overlays":[{"thumbnailOverlayBadgeViewModel":{"thumbnailBadges":[{"thumbnailBadgeViewModel":{"text":"4:05"}}]}}]}},
+    "metadata":{"lockupMetadataViewModel":{"title":{"content":"Autre son"},
+      "metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"Une chaîne"}}]}]}}}}}}
+ ]}},
+ {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"NEXT"}}}}
+]}}}}}
+"""))
+let webSongs = webSearch.rows.compactMap { row -> Song? in if case .track(let song) = row { return song } else { return nil } }
+check(webSongs.map(\.videoId) == ["col4Krj-05Y", "lock1"], "youtube search: videos in order, no live or Shorts: \(webSongs.map(\.videoId))")
+check(webSongs.first?.artist == "Artiste" && webSongs.first?.artistId == "UCx" && webSongs.first?.durationText == "3:12"
+      && webSongs.first?.thumbnailURL?.absoluteString == "https://i.ytimg.com/vi/col4Krj-05Y/b.jpg" && webSongs.first?.isVideo == true,
+      "youtube search: a video row reads: \(String(describing: webSongs.first))")
+check(webSongs.last?.title == "Autre son" && webSongs.last?.artist == "Une chaîne" && webSongs.last?.durationText == "4:05",
+      "youtube search: a lockup row reads")
+check(webSearch.continuation == "NEXT" && SearchFilter.youtube.params == "EgIQAQ==", "youtube search: next page and video filter")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

@@ -25,6 +25,7 @@ final class SearchModel: ObservableObject {
     /// Bumped whenever the list should go back to its top.
     @Published private(set) var scrollReset = 0
 
+    static let noResults = "Aucun résultat"
     static let suggestDebounce: Duration = .milliseconds(180)
     static let typeaheadDebounce: Duration = .milliseconds(350)
     static let typeaheadMax = 15
@@ -179,7 +180,7 @@ final class SearchModel: ObservableObject {
                 let page = try await InnerTube.shared.searchPage(query, filter: filter)
                 guard let self, requestId == self.newestRequestId else { return }
                 if page.rows.isEmpty {
-                    self.results = .failure("Aucun résultat")
+                    self.results = .failure(Self.noResults)
                     return
                 }
                 self.remember(page, for: key)
@@ -304,6 +305,8 @@ struct SearchView: View {
             switch results {
             case .loading:
                 SongListSkeleton(circular: model.filter == .artists)
+            case .failure(let message) where message == SearchModel.noResults && model.filter != .youtube:
+                MessageState(message: message, actionLabel: "Chercher sur YouTube") { model.setFilter(.youtube) }
             case .failure(let message):
                 MessageState(message: message, actionLabel: "Réessayer") { model.retry() }
             case .success(let rows):
@@ -383,6 +386,9 @@ struct SearchView: View {
         }
         if model.loadingMore {
             SongListSkeleton(count: 3, circular: model.filter == .artists)
+        }
+        if model.filter != .youtube && model.filter != .library {
+            YouTubeFallbackRow { model.setFilter(.youtube) }
         }
     }
 
@@ -508,6 +514,40 @@ struct SearchView: View {
 }
 
 // MARK: - Pieces
+
+/// Under YouTube Music's results: the same search on plain YouTube, for
+/// uploads its catalogue does not list (iOS only).
+struct YouTubeFallbackRow: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(Theme.onSurfaceVariant)
+                    .frame(width: 52, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Vous ne trouvez pas ?")
+                        .font(Typo.bodyLarge)
+                        .foregroundStyle(Theme.onBackground)
+                    Text("Chercher sur YouTube")
+                        .font(Typo.bodyMedium)
+                        .foregroundStyle(Theme.primary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.onSurfaceVariant)
+            }
+            .padding(.horizontal, Theme.gutter)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 8)
+    }
+}
 
 /// The pill search field (SearchField.kt): a magnifier that is also the
 /// submit button, the hint, and a clear button once there is text.
