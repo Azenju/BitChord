@@ -102,12 +102,12 @@ enum AppleArtistArtRepository {
         guard let hero = (header["artwork"] as? [String: Any] ?? header["colorBackdropArtwork"] as? [String: Any])?["dictionary"] as? [String: Any],
               let heroW = int(hero["width"]), heroW > 0,
               let heroH = int(hero["height"]), heroH > 0,
-              let heroURL = fill(hero["url"] as? String, heroWidth, heroWidth * heroH / heroW, "jpg").flatMap { URL(string: $0) }
+              let heroURL = fill(hero["url"] as? String, heroWidth, heroWidth * heroH / heroW, "jpg").flatMap({ URL(string: $0) })
         else { return nil }
 
         let logoW = int(logo?["width"]) ?? 0, logoH = int(logo?["height"]) ?? 0
         let logoURL = logo != nil && logoW > 0 && logoH > 0
-            ? fill(logo?["url"] as? String, logoWidth, logoWidth * logoH / logoW, "png").flatMap { URL(string: $0) }
+            ? fill(logo?["url"] as? String, logoWidth, logoWidth * logoH / logoW, "png").flatMap({ URL(string: $0) })
             : nil
         let clip = ((header["videoArtwork"] as? [String: Any])?["dictionary"] as? [String: Any])?["motionArtistSquare1x1"] as? [String: Any]
         let video = (clip?["video"] as? String).flatMap { $0.hasPrefix("http") ? URL(string: $0) : nil }
