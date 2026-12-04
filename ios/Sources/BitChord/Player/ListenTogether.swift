@@ -41,6 +41,16 @@ final class ListenTogether: ObservableObject {
     /// Host-only control is on and this device is not the host.
     var controlsLocked: Bool { inParty && hostOnlyControl && !isHost }
 
+    /// The one device that tops the party's queue up with AutoPlay
+    /// (autoplaySupplierId): the host while connected, otherwise the lowest
+    /// connected member id, except in a party locked to its host, which waits.
+    var autoplaySupplierId: String? {
+        guard inParty else { return nil }
+        let host = members.first { $0.isHost && $0.connected }?.memberId
+        if hostOnlyControl { return host }
+        return host ?? members.filter(\.connected).map(\.memberId).min()
+    }
+
     private let defaults = UserDefaults.standard
     private var token: String?
     private var socket: URLSessionWebSocketTask?

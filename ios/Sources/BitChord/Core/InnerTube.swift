@@ -374,14 +374,16 @@ final class InnerTube: @unchecked Sendable {
     }
 
     /// The radio YouTube Music builds from a song ("RDAMVM" + id).
-    func radio(videoId: String) async throws -> [Song] {
+    /// `preferVideo`: each song/video pair stands as its video (a station
+    /// playing on from a music video), not as both halves.
+    func radio(videoId: String, preferVideo: Bool = false) async throws -> [Song] {
         let json = try await post("next", extra: [
             "videoId": videoId,
             "playlistId": "RDAMVM\(videoId)",
             "isAudioOnly": true,
             "enablePersistentPlaylistPanel": true,
         ])
-        return Parser.watchQueue(json)
+        return Parser.watchQueue(json, preferVideo: preferVideo)
     }
 
     func player(videoId: String, client: ClientInfo) async throws -> JSON {

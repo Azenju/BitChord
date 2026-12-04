@@ -636,7 +636,7 @@ enum Parser {
     /// Tracks of a watch queue (parseWatchQueue). With `preferAudio`, a row
     /// YouTube pairs with its other version (an official video and its song)
     /// comes back as the song, so it plays as audio straight away.
-    static func watchQueue(_ root: JSON, preferAudio: Bool = false) -> [Song] {
+    static func watchQueue(_ root: JSON, preferAudio: Bool = false, preferVideo: Bool = false) -> [Song] {
         // Rows in queue order: a plain row, or a pair (a row and its other
         // version under "counterpart"), whose halves are read primary first
         // since a dictionary keeps no order of its own.
@@ -650,6 +650,13 @@ enum Parser {
                 // The pair stands in the queue as one row: its audio half where there is one.
                 if let audio = halves.first(where: { musicVideoType($0) == "MUSIC_VIDEO_TYPE_ATV" }) {
                     rows.append(audio)
+                } else {
+                    rows += halves
+                }
+            } else if preferVideo {
+                // Its video half, for a station of music videos.
+                if let video = halves.first(where: { musicVideoType($0) != "MUSIC_VIDEO_TYPE_ATV" }) {
+                    rows.append(video)
                 } else {
                     rows += halves
                 }

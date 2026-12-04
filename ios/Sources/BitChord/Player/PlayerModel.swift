@@ -194,9 +194,10 @@ final class PlayerModel: ObservableObject {
         guard !refusedByHost else { return }
         radioRequest += 1
         let request = radioRequest
+        let musicOnly = musicOnlyActive
         Task { [weak self] in
             let related = (try? await Self.loadAutoplayTracks(existing: [song], seedSong: song,
-                                                               limit: Self.initialRadioTracks)) ?? []
+                                                               limit: Self.initialRadioTracks, musicOnly: musicOnly)) ?? []
             guard let self, request == self.radioRequest else { return }
             guard !related.isEmpty else {
                 Navigator.shared.show("Impossible de charger ces titres")
@@ -877,10 +878,14 @@ final class PlayerModel: ObservableObject {
     /// The explicit station's first batch.
     static let initialRadioTracks = 24
 
-    /// Loads and de-duplicates one AutoPlay batch off the seed's radio.
-    nonisolated static func loadAutoplayTracks(existing: [Song], seedSong: Song, limit: Int) async throws -> [Song] {
-        let related = try await InnerTube.shared.radio(videoId: seedSong.videoId)
-        return QueueBuilder.extend(existing, related, limit: limit)
+    /// Loads and de-duplicates one AutoPlay batch off the seed's radio. A
+    /// music video plays on with music videos, as YouTube Music does, unless
+    /// "Version musicale seule" would only convert them again (`musicOnly`).
+    nonisolated static func loadAutoplayTracks(existing: [Song], seedSong: Song, limit: Int,
+                                               musicOnly: Bool) async throws -> [Song] {
+        let videos = seedSong.isVideo && !musicOnly
+        let related = try await InnerTube.shared.radio(videoId: seedSong.videoId, preferVideo: videos)
+        return QueueBuilder.extend(existing, related, limit: limit, preferVideos: videos)
     }
 
     private func resetAutoplay() {
@@ -904,8 +909,9 @@ final class PlayerModel: ObservableObject {
     /// at the end rather than everything arriving in one burst.
     private func loadAutoplayForCurrentTrack() {
         guard autoplay, repeatMode != .all, let current, !LocalLibrary.isLocal(current.videoId) else { return }
-        // A party's AutoPlay is its host's.
-        if ListenTogether.shared.inParty && !ListenTogether.shared.isHost { return }
+        // In a party one device supplies AutoPlay for everyone.
+        let party = ListenTogether.shared
+        if party.inParty && (party.you?.memberId == nil || party.autoplaySupplierId != party.you?.memberId) { return }
         if dontRepeatSuggestions { sessionSongHistory.append(current) }
         let needed = Self.maxQueuedAutoplay - queuedAutoplay
         if needed <= 0 { return }
@@ -924,7 +930,8 @@ final class PlayerModel: ObservableObject {
                 let existing = model.queue + (model.dontRepeatSuggestions ? model.sessionSongHistory : [])
                 let at = model.index - seedBack
                 let seedSong = seedBack == 0 || at < 0 ? current : model.queue[at]
-                let resolved = (try? await Self.loadAutoplayTracks(existing: existing, seedSong: seedSong, limit: remaining)) ?? []
+                let resolved = (try? await Self.loadAutoplayTracks(existing: existing, seedSong: seedSong, limit: remaining,
+                                                                   musicOnly: model.musicOnlyActive)) ?? []
                 guard !Task.isCancelled, let latest = self, latest.autoplayStillFor(current) else { return }
                 if !resolved.isEmpty {
                     // The queue may have changed while the request was out.
