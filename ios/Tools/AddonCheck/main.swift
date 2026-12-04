@@ -295,5 +295,28 @@ check(plainArt?.logoURL == nil && plainArt?.videoURL == nil && plainArt?.heroURL
       && plainArt?.accent == 0, "apple artist: no logo, backdrop artwork")
 check(AppleArtistArtRepository.parse("<html></html>") == nil, "apple artist: a page without the data")
 
+// Radio: mixes sorted by their English titles
+func mix(_ shown: String, _ english: String, _ id: String) -> KeyedMix {
+    KeyedMix(item: ShelfItem(title: shown, subtitle: "", browseId: id), englishTitle: english)
+}
+let mixSections = MixSections.group([
+    mix("Mix Découverte", "Discover Mix", "VL2"),
+    mix("Supermix Détente", "Chill Supermix", "VL3"),
+    mix("Mix Détente 2", "Chill Mix 2", "VL4"),
+    mix("Mon Supermix", "My Supermix", "VL1"),
+    mix("Modern Punjabi Beats", "Modern Punjabi Beats", "VL5"),
+    mix("Mix Détente 1", "Chill Mix 1", "VL6"),
+    mix("Mon mix 1", "My Mix 1", "VL7"),
+    mix("Mix Découverte", "Discover Mix", "VL2"),
+])
+check(mixSections.stations.map(\.title) == ["Mon Supermix", "Mix Découverte"], "mixes: named mixes as tiles in order: \(mixSections.stations.map(\.title))")
+check(mixSections.yours.map(\.title) == ["Modern Punjabi Beats", "Mon mix 1"], "mixes: the listener's own")
+check(mixSections.moods.count == 1 && mixSections.moods[0].name == "Mix Détente"
+      && mixSections.moods[0].items.map(\.title) == ["Supermix Détente", "Mix Détente 1", "Mix Détente 2"],
+      "mixes: a mood's Supermix then its numbered mixes: \(mixSections.moods.map { ($0.name, $0.items.map(\.title)) })")
+let englishMoods = MixSections.group([mix("Feel Good Mix 1", "Feel Good Mix 1", "a"), mix("Feel Good Supermix", "Feel Good Supermix", "b")])
+check(englishMoods.moods.first?.name == "Feel Good" && englishMoods.moods.first?.items.map(\.title) == ["Feel Good Supermix", "Feel Good Mix 1"],
+      "mixes: an English mood keeps its name")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

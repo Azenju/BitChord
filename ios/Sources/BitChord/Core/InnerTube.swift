@@ -573,6 +573,27 @@ final class InnerTube: @unchecked Sendable {
         return Parser.twoRowItemsDeep(try await browse("FEmusic_mixed_for_you"))
     }
 
+    /// The mixes, each beside its English title (mixedForYouKeyed): the page
+    /// names a mix's kind only in its title, which YouTube translates, so in
+    /// another language it is read twice and matched by playlist id. A card
+    /// missing from the English read keeps its own title.
+    func mixedForYouKeyed() async throws -> [KeyedMix] {
+        guard session != nil else { return [] }
+        async let shown = browse("FEmusic_mixed_for_you")
+        let english: [ShelfItem]?
+        if hl.hasPrefix("en") {
+            english = nil
+        } else {
+            english = (try? await browse("FEmusic_mixed_for_you", language: "en")).map { Parser.twoRowItemsDeep($0) }
+        }
+        let items = Parser.twoRowItemsDeep(try await shown)
+        var titles: [String: String] = [:]
+        for item in english ?? [] where titles[item.browseId ?? item.title] == nil {
+            titles[item.browseId ?? item.title] = item.title
+        }
+        return items.map { KeyedMix(item: $0, englishTitle: titles[$0.browseId ?? $0.title] ?? $0.title) }
+    }
+
     /// A mood or genre category's playlist shelves, kept for the process.
     func moodShelves(_ params: String) async throws -> [HomeShelf] {
         if let cached = memo.withLock({ $0.moods[params] }) { return cached }
@@ -603,10 +624,10 @@ final class InnerTube: @unchecked Sendable {
 
     // MARK: Plumbing
 
-    private func browse(_ browseId: String, params: String? = nil) async throws -> JSON {
+    private func browse(_ browseId: String, params: String? = nil, language: String? = nil) async throws -> JSON {
         var extra: [String: Any] = ["browseId": browseId]
         if let params { extra["params"] = params }
-        return try await post("browse", extra: extra)
+        return try await post("browse", language: language, extra: extra)
     }
 
     /// A visitor id, as the web player gets one before anything else. Some
@@ -631,6 +652,7 @@ final class InnerTube: @unchecked Sendable {
         host: String? = nil,
         anonymous: Bool = false,
         query: [(String, String)] = [],
+        language: String? = nil,
         extra: [String: Any]
     ) async throws -> JSON {
         var components = URLComponents(string: "\(host ?? musicHost)/youtubei/v1/\(endpoint)")!
@@ -644,7 +666,7 @@ final class InnerTube: @unchecked Sendable {
         request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(client.id, forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(client.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.setValue(Locale.preferredLanguages.first ?? "en", forHTTPHeaderField: "Accept-Language")
+        request.setValue(language ?? Locale.preferredLanguages.first ?? "en", forHTTPHeaderField: "Accept-Language")
         if let origin = client.origin {
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue(origin, forHTTPHeaderField: "X-Origin")
@@ -669,7 +691,7 @@ final class InnerTube: @unchecked Sendable {
         var clientContext: [String: Any] = [
             "clientName": client.name,
             "clientVersion": client.version,
-            "hl": hl,
+            "hl": language ?? hl,
             "gl": gl,
         ]
         clientContext.merge(client.extraContext) { _, new in new }
