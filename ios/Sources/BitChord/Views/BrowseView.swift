@@ -144,51 +144,12 @@ struct BrowseView: View {
 
     private func pageMenu(_ page: BrowsePage) -> some View {
         Menu {
-            if !page.songs.isEmpty {
-                Button { player.playNext(contentsOf: page.songs); Navigator.shared.show("Lira ensuite") } label: {
-                    Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
-                }
-                Button { page.songs.forEach { player.addToQueue($0) }; Navigator.shared.show("Ajouté à la file") } label: {
-                    Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward")
-                }
-            }
-            if account.isSignedIn {
-                if isArtist {
-                    let isSubscribed = subscribed ?? page.subscribed ?? false
-                    Button {
-                        subscribed = !isSubscribed
-                        Navigator.shared.perform(isSubscribed ? "Abonnement annulé" : "Abonné à \(page.title)") {
-                            try await InnerTube.shared.setSubscribed(channelId: route.browseId, !isSubscribed)
-                        }
-                    } label: {
-                        isSubscribed
-                            ? Label("Se désabonner", systemImage: "person.badge.minus")
-                            : Label("S'abonner", systemImage: "person.badge.plus")
-                    }
-                } else if page.isEditable {
+            PageMenuItems(route: route, songs: page.songs)
+            if account.isSignedIn && page.isEditable {
+                Section {
                     Button { newName = page.title; renaming = true } label: { Label("Renommer", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer la playlist", systemImage: "trash") }
-                } else if let playlistId = page.playlistId ?? (route.browseId.hasPrefix("VL") ? route.browseId : nil) {
-                    let isSaved = saved ?? false
-                    Button {
-                        saved = !isSaved
-                        Navigator.shared.perform(isSaved ? "Retiré de la bibliothèque" : "Ajouté à la bibliothèque") {
-                            try await InnerTube.shared.savePlaylist(playlistId, saved: !isSaved)
-                        }
-                    } label: {
-                        isSaved
-                            ? Label("Retirer de la bibliothèque", systemImage: "minus.circle")
-                            : Label("Ajouter à la bibliothèque", systemImage: "plus.circle")
-                    }
                 }
-                if !page.songs.isEmpty {
-                    Button {
-                        Navigator.shared.playlistTarget = .init(songs: page.songs, fromPlayer: false)
-                    } label: { Label("Ajouter à une playlist…", systemImage: "text.badge.plus") }
-                }
-            }
-            if let url = shareURL {
-                ShareLink(item: url, subject: Text(page.title)) { Label("Partager", systemImage: "square.and.arrow.up") }
             }
         } label: {
             Image(systemName: "ellipsis")

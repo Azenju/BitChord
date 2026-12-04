@@ -125,6 +125,82 @@ struct SongMenuItems: View {
     }
 }
 
+/// A page's menu (BrowseActionsMenu.kt): play it, shuffle it, file it in a
+/// playlist, queue it, open it, share it. From a card, the page's tracks are
+/// fetched when an action needs them.
+struct PageMenuItems: View {
+    let route: BrowseRoute
+    /// The tracks, when the page is already open.
+    var songs: [Song]? = nil
+    var fromCard = false
+    @EnvironmentObject private var player: PlayerModel
+    @ObservedObject private var account = AccountStore.shared
+    @Environment(\.inPlayer) private var inPlayer
+
+    private var isArtist: Bool { route.browseId.hasPrefix("UC") }
+
+    var body: some View {
+        if !fromCard && account.isSignedIn && !isArtist {
+            addToPlaylist
+        }
+        Section {
+            Button { withSongs { player.play($0, source: route.title) } } label: { Label("Lecture", systemImage: "play.fill") }
+            Button { withSongs { player.shuffle($0, source: route.title) } } label: { Label("Aléatoire", systemImage: "shuffle") }
+            if fromCard && account.isSignedIn && !isArtist { addToPlaylist }
+            Button {
+                withSongs { player.playNext(contentsOf: $0); Navigator.shared.show("Lira ensuite") }
+            } label: { Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button {
+                withSongs { songs in songs.forEach { player.addToQueue($0) }; Navigator.shared.show("Ajouté à la file") }
+            } label: { Label("Ajouter à la file d'attente", systemImage: "text.line.last.and.arrowtriangle.forward") }
+        }
+        Section {
+            if fromCard {
+                Button { Navigator.shared.open(route) } label: {
+                    Label(openLabel, systemImage: "arrow.up.forward.app")
+                }
+            }
+            if let url = shareURL {
+                ShareLink(item: url, subject: Text(route.title)) { Label("Partager", systemImage: "square.and.arrow.up") }
+            }
+        }
+    }
+
+    private var addToPlaylist: some View {
+        Button {
+            withSongs { Navigator.shared.playlistTarget = .init(songs: $0, fromPlayer: inPlayer) }
+        } label: { Label("Ajouter à la playlist", systemImage: "text.badge.plus") }
+    }
+
+    private var openLabel: String {
+        let id = route.browseId
+        if id.hasPrefix("MPRE") { return "Ouvrir l'album" }
+        if id.hasPrefix("UC") { return "Ouvrir l'artiste" }
+        if id.hasPrefix("VL") { return "Ouvrir la playlist" }
+        return "Ouvrir"
+    }
+
+    private var shareURL: URL? {
+        let id = route.browseId
+        if id.hasPrefix("UC") { return URL(string: "https://music.youtube.com/channel/\(id)") }
+        if id.hasPrefix("VL") { return URL(string: "https://music.youtube.com/playlist?list=\(id.dropFirst(2))") }
+        return URL(string: "https://music.youtube.com/browse/\(id)")
+    }
+
+    /// The page's tracks, fetched first when only its card is in hand.
+    private func withSongs(_ action: @escaping @MainActor ([Song]) -> Void) {
+        if let songs, !songs.isEmpty { action(songs); return }
+        let route = self.route
+        Task { @MainActor in
+            guard let page = try? await InnerTube.shared.page(route), !page.songs.isEmpty else {
+                Navigator.shared.show("Impossible de charger ces titres")
+                return
+            }
+            action(page.songs)
+        }
+    }
+}
+
 /// Song info (SongInfoDialog): the album, the release date, the counts of
 /// this exact upload and its credits, loaded when it opens.
 struct SongInfoSheet: View {
@@ -216,13 +292,11 @@ struct ShelfItemButton<Content: View>: View {
         if let browseId = item.browseId {
             NavigationLink(value: BrowseRoute(browseId: browseId, title: item.title)) { content() }
                 .buttonStyle(.plain)
+                .contextMenu { PageMenuItems(route: BrowseRoute(browseId: browseId, title: item.title), fromCard: true) }
         } else if let song = item.song {
             Button { player.playRadio(song) } label: { content() }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") }
-                    Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward") }
-                }
+                .contextMenu { SongMenuItems(song: song) }
         } else {
             content()
         }
