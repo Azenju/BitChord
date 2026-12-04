@@ -586,6 +586,7 @@ final class PlayerModel: ObservableObject {
         updateNowPlayingInfo()
         loadArtwork(for: song)
         loadMotionArtwork(for: song)
+        resolveLinks(for: song)
         loadLyrics(for: song)
         resolveAndPlay(song)
         loadAutoplayForCurrentTrack()
@@ -1650,6 +1651,21 @@ final class PlayerModel: ObservableObject {
         if let artworkImage { info[MPMediaItemPropertyArtwork] = Self.artwork(artworkImage) }
         for (key, value) in motionInfo { info[key] = value }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: Album and artist links (TrackLinks)
+
+    /// The track's album and artist channel, filled in if it came without them,
+    /// so the player's title and artist lines always lead somewhere.
+    private func resolveLinks(for song: Song) {
+        guard song.albumId == nil || song.artistId == nil, !LocalLibrary.isLocal(song.videoId) else { return }
+        Task { [weak self] in
+            let resolved = await TrackLinks.resolve(song)
+            guard let self, resolved != song, self.current?.videoId == song.videoId,
+                  self.queue.indices.contains(self.index) else { return }
+            self.queue[self.index] = resolved
+            self.updateNowPlayingInfo()
+        }
     }
 
     // MARK: Lock screen motion artwork (iOS 26)

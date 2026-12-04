@@ -573,7 +573,10 @@ struct NowPlayingView: View {
                         MarqueeText(text: song.title, font: .system(size: 20, weight: .semibold), tracking: -0.3,
                                     color: .white, enabled: panel == .artwork) { titleCrawls = $0 }
                     }
-                    .opensPage(song.albumId.map { BrowseRoute(browseId: $0, title: song.album ?? song.title) })
+                    // The album, every time: looked for when the track came without it.
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .onTapGesture { Navigator.shared.openAlbum(of: song) }
+                    .accessibilityAddTraits(.isLink)
                     // Several linked artists: each name opens its own page (ArtistCreditsMarquee).
                     let credits = ArtistCredits.credits(song)
                     let several = credits.filter { $0.browseId != nil }.count > 1
@@ -581,10 +584,10 @@ struct NowPlayingView: View {
                                 color: .white.opacity(0.55), enabled: panel == .artwork,
                                 startDelay: titleCrawls ? MarqueeText.artistStagger : 0,
                                 segments: several ? ArtistCredits.segments(song.artist, credits) : nil,
-                                onCredit: { credit in
-                                    if let id = credit.browseId { Navigator.shared.open(BrowseRoute(browseId: id, title: credit.name)) }
-                                })
-                        .opensPage(several ? nil : song.artistId.map { BrowseRoute(browseId: $0, title: song.artist) })
+                                onCredit: { credit in Navigator.shared.openArtist(credit.name, id: credit.browseId) })
+                        // One artist (or none linked): the lead's page, found by name if need be.
+                        .modifier(OpensArtist(enabled: !several, name: credits.first?.name ?? song.artist,
+                                              id: credits.first?.browseId ?? song.artistId))
                 }
                 .id(song.videoId)
                 Spacer(minLength: 0)
@@ -1606,5 +1609,23 @@ private struct BestPartPill: View {
         let duration = Int((song.durationSeconds ?? player.duration) * 1000)
         let pick = BestPart.pick(heat, lines: player.lyrics, durationMs: duration)
         startMs = pick.source == .fallback ? nil : pick.startMs
+    }
+}
+
+/// A tap on the artist line opens the lead artist's page.
+private struct OpensArtist: ViewModifier {
+    let enabled: Bool
+    let name: String
+    let id: String?
+
+    func body(content: Content) -> some View {
+        if enabled && !name.isEmpty {
+            content
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .onTapGesture { Navigator.shared.openArtist(name, id: id) }
+                .accessibilityAddTraits(.isLink)
+        } else {
+            content
+        }
     }
 }

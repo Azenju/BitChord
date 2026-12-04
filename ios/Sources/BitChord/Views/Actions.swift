@@ -32,6 +32,30 @@ final class Navigator: ObservableObject {
 
     func open(_ route: BrowseRoute) { request = route }
 
+    /// The track's album, looked for first if the track came without it.
+    func openAlbum(of song: Song) {
+        if let id = song.albumId { return open(BrowseRoute(browseId: id, title: song.album ?? song.title)) }
+        Task {
+            if let found = await TrackLinks.albumFromSearch(song) {
+                open(BrowseRoute(browseId: found.0, title: found.1 ?? song.album ?? song.title))
+            } else {
+                show("Album introuvable pour ce titre")
+            }
+        }
+    }
+
+    /// An artist's page, by its channel, or found by name when there is none.
+    func openArtist(_ name: String, id: String?) {
+        if let id { return open(BrowseRoute(browseId: id, title: name)) }
+        Task {
+            if let found = await TrackLinks.artistChannel(named: name) {
+                open(BrowseRoute(browseId: found, title: name))
+            } else {
+                show("Page de l'artiste introuvable")
+            }
+        }
+    }
+
     func show(_ text: String) {
         noticeTask?.cancel()
         withAnimation(.spring(duration: 0.35)) { notice = text }

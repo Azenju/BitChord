@@ -867,6 +867,21 @@ stationProfile.record(.completed, song: pickStation[0], now: tasteNow)
 let strongLink = stationProfile.snapshot().links?[TasteProfile.linkKey("seed artist", "somebody")]?.score ?? 0
 check(weakLink > 0 && strongLink > weakLink + 0.5, "taste neighbours: a station links a little, a full listen confirms it")
 
+// Player links: the album and the artist's channel, filled in from the watch queue
+let bare = Song(videoId: "vid1", title: "Blinding Lights", artist: "The Weeknd", durationText: "3:20")
+let ownRow = Song(videoId: "vid1", title: "Blinding Lights", artist: "The Weeknd", album: "After Hours",
+                  durationText: "3:20", artistId: "UCweeknd", albumId: "MPREb_after")
+let filled = TrackLinks.merge(bare, from: [ownRow])
+check(filled.albumId == "MPREb_after" && filled.album == "After Hours" && filled.artistId == "UCweeknd",
+      "links: the track's own row gives its album and artist")
+let videoCut = Song(videoId: "vid2", title: "Blinding Lights (Official Video)", artist: "The Weeknd", durationText: "4:20", isVideo: true)
+let audioTwin = Song(videoId: "vid3", title: "Blinding Lights", artist: "The Weeknd", album: "After Hours",
+                     durationText: "3:20", artistId: "UCweeknd", albumId: "MPREb_after")
+check(TrackLinks.merge(videoCut, from: [videoCut, audioTwin]).albumId == "MPREb_after",
+      "links: a music video takes its song's album")
+check(TrackLinks.merge(bare, from: [Song(videoId: "x", title: "Other", artist: "Someone", durationText: "3:00", albumId: "MPREb_x")]).albumId == nil,
+      "links: never another track's album")
+
 // Lock screen motion artwork: an HLS clip into one file
 let hlsBase = URL(string: "https://example.com/clip/master.m3u8")!
 let hlsMaster = """
