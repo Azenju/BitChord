@@ -10,6 +10,10 @@ import SwiftUI
 struct NowPlayingView: View {
     @ObservedObject private var account = AccountStore.shared
     @State private var titleCrawls = false
+    @AppStorage(AppPrefs.hideSongStatus) private var hideSongStatus = false
+    @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
+    @AppStorage(AppPrefs.showTotalDuration) private var showTotalDuration = false
+    @AppStorage(AppPrefs.showNerdStats) private var showNerdStats = false
     enum Panel { case artwork, lyrics, queue }
 
     @EnvironmentObject private var player: PlayerModel
@@ -80,7 +84,19 @@ struct NowPlayingView: View {
                     Group {
                         switch panel {
                         case .artwork:
-                            Spacer(minLength: 0)
+                            VStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                if showNerdStats, let stats = player.nerdStats {
+                                    // SleeveNerdStats: the measured stream at the sleeve's foot.
+                                    Text(stats)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.65))
+                                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 24)
+                                        .padding(.bottom, 8)
+                                }
+                            }
                         case .lyrics:
                             compactTitle.padding(.horizontal, 24).padding(.top, 6)
                             LyricsPanel().padding(.horizontal, 24)
@@ -167,7 +183,7 @@ struct NowPlayingView: View {
                 .fill(.white.opacity(0.45))
                 .frame(width: 38, height: 5)
                 .padding(.top, 8)
-            if let from = player.playingFrom, panel == .artwork {
+            if let from = player.playingFrom, panel == .artwork, !hideSongStatus {
                 Text("Lecture depuis \(from)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
@@ -189,9 +205,14 @@ struct NowPlayingView: View {
                 titleRow.padding(.bottom, 10)
                 lyricPreview.padding(.bottom, 8)
             }
-            Scrubber(position: player.position, duration: player.duration, label: qualityLabel) { player.seek(to: $0) }
+            Scrubber(position: player.position, duration: player.duration, label: qualityLabel,
+                     showsTotal: showTotalDuration) { player.seek(to: $0) }
             transport.padding(.vertical, 8)
-            VolumeSlider().frame(height: 32).padding(.bottom, 14)
+            if !hideVolumeBar {
+                VolumeSlider().frame(height: 32).padding(.bottom, 14)
+            } else {
+                Color.clear.frame(height: 10)
+            }
             actionRow
         }
     }
@@ -536,6 +557,8 @@ struct Scrubber: View {
     let position: Double
     let duration: Double
     var label: String? = nil
+    /// The track's whole length at the end rather than the time left.
+    var showsTotal = false
     let onSeek: (Double) -> Void
     @State private var dragValue: Double?
 
@@ -570,7 +593,7 @@ struct Scrubber: View {
                 HStack {
                     Text(formatTime(value))
                     Spacer()
-                    Text("-" + formatTime(max(duration - value, 0)))
+                    Text(showsTotal ? formatTime(duration) : "-" + formatTime(max(duration - value, 0)))
                 }
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.55))
@@ -775,7 +798,7 @@ private struct QueueRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Artwork(url: song.thumbnailURL, cornerRadius: 6)
-                .frame(width: song.isVideo ? 44 * 16 / 9 : 44, height: 44)
+                .frame(width: VideoThumbnails.width(song.isVideo, height: 44), height: 44)
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title)
                     .font(Typo.titleMedium)

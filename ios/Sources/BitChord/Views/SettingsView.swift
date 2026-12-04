@@ -1,15 +1,95 @@
 import SwiftUI
 
+/// The settings' pages (SettingsCategory in SettingsSheet.kt), in Android's
+/// order. Downloads, local music, performance and language have nothing to
+/// set on iOS and are left out.
+enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
+    case playback, content, appearance, storage, miscellaneous
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .playback: return "Lecture"
+        case .content: return "Préférences de contenu"
+        case .appearance: return "Apparence"
+        case .storage: return "Stockage"
+        case .miscellaneous: return "Divers"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .playback: return "play.circle"
+        case .content: return "play.rectangle"
+        case .appearance: return "paintbrush"
+        case .storage: return "internaldrive"
+        case .miscellaneous: return "ellipsis.circle"
+        }
+    }
+
+    var rows: [SettingsRowID] {
+        switch self {
+        case .playback: return [.loudness, .loudnessSpeaker]
+        case .content: return [.hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
+        case .appearance: return [.showTotalDuration, .animatedCover, .hideLyricsPreview, .lyricsSources]
+        case .storage: return [.imageCache, .listeningHistory]
+        case .miscellaneous: return [.playNextOnSwipe, .dontRepeat, .hideVolumeBar, .queueHistory,
+                                     .hideSongStatus, .nerdStats]
+        }
+    }
+}
+
+/// One row, with the words the search field finds it by (row(title, keywords…)).
+enum SettingsRowID: String, Identifiable {
+    case loudness, loudnessSpeaker
+    case hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
+    case showTotalDuration, animatedCover, hideLyricsPreview, lyricsSources
+    case imageCache, listeningHistory
+    case playNextOnSwipe, dontRepeat, hideVolumeBar, queueHistory, hideSongStatus, nerdStats
+
+    var id: String { rawValue }
+
+    var keywords: [String] {
+        switch self {
+        case .loudness: return ["Normalisation du volume", "loudness", "volume", "normaliser", "replaygain", "lufs"]
+        case .loudnessSpeaker: return ["Désactiver sur le haut-parleur du téléphone", "loudness", "haut-parleur", "speaker"]
+        case .hideRecents: return ["Masquer Récents", "récents", "historique", "accueil", "home"]
+        case .hideHomeVideos: return ["Masquer les vidéos de l'accueil", "vidéo", "clip", "accueil", "home"]
+        case .hideTopPicks: return ["Masquer Top Picks pour vous", "top picks", "recommandations", "accueil"]
+        case .hideHomeMoods: return ["Masquer Trouvez votre humeur", "humeur", "mood", "accueil"]
+        case .squareVideos: return ["Miniatures vidéo carrées", "vidéo", "miniature", "pochette", "lecteur"]
+        case .showTotalDuration: return ["Afficher la durée totale", "barre", "temps restant", "durée"]
+        case .animatedCover: return ["Pochette animée", "canvas", "vidéo", "données mobiles", "cellulaire"]
+        case .hideLyricsPreview: return ["Masquer les paroles", "paroles", "aperçu", "lyrics"]
+        case .lyricsSources: return ["Sources des paroles", "paroles", "lrclib", "traduction", "lyrics"]
+        case .imageCache: return ["Vider le cache des images", "cache", "pochette", "espace"]
+        case .listeningHistory: return ["Effacer l'historique d'écoute", "historique", "écoute"]
+        case .playNextOnSwipe: return ["Lire ensuite en glissant", "glisser", "file", "swipe"]
+        case .dontRepeat: return ["Ne pas répéter les chansons dans la session actuelle", "radio", "suggestions"]
+        case .hideVolumeBar: return ["Masquer la barre de volume", "volume", "lecteur"]
+        case .queueHistory: return ["Afficher l'historique de la file", "lecteur", "file", "historique"]
+        case .hideSongStatus: return ["Masquer le statut du titre", "lecteur", "lecture depuis"]
+        case .nerdStats: return ["Afficher les statistiques techniques", "debug", "débit", "codec"]
+        }
+    }
+
+    func matches(_ query: String) -> Bool {
+        let words = query.split(separator: " ")
+        return words.allSatisfy { word in
+            keywords.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
+}
+
 struct SettingsView: View {
-    @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var addons = AddonStore.shared
     @ObservedObject private var canvasSettings = CanvasSettings.shared
-    @AppStorage(QueuePrefs.showHistoryKey) private var showQueueHistory = false
-    @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var player: PlayerModel
-    @State private var showLogin = false
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @AppStorage(AppPrefs.wifiQuality) private var wifiQuality = AudioQuality.medium.rawValue
+    @AppStorage(AppPrefs.cellularQuality) private var cellularQuality = AudioQuality.medium.rawValue
     /// Pushed inside another navigation stack rather than shown as a sheet.
     var embedded = false
 
@@ -17,6 +97,8 @@ struct SettingsView: View {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
     }
+
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         if embedded {
@@ -32,97 +114,37 @@ struct SettingsView: View {
     }
 
     private var content: some View {
-            List {
+        List {
+            if searching {
+                searchResults
+            } else {
                 Section {
-                    if let session = account.session {
-                        HStack(spacing: 12) {
-                            AccountBadge(size: 44)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(session.name ?? "Compte YouTube Music").font(.headline)
-                                if let handle = session.handle { Text(handle).font(.subheadline).foregroundStyle(.secondary) }
-                            }
-                        }
-                        Button("Se déconnecter", role: .destructive) { account.signOut() }
-                    } else {
-                        Button {
-                            showLogin = true
-                        } label: {
-                            Label("Se connecter à YouTube Music", systemImage: "person.crop.circle.badge.plus")
-                        }
-                    }
-                } header: {
-                    Text("Compte")
-                } footer: {
-                    if !account.isSignedIn {
-                        Text("Ton accueil personnalisé, tes playlists, tes titres aimés et tes mixes. La session reste sur le téléphone, dans le trousseau.")
+                    NavigationLink {
+                        AccountSettingsView()
+                    } label: {
+                        accountRow
                     }
                 }
-                Section {
-                    Toggle(isOn: $player.dontRepeatSuggestions) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Ne pas répéter les chansons dans la session actuelle", systemImage: "clock.arrow.circlepath")
-                            Text("La lecture automatique ne proposera pas une chanson déjà jouée ou suggérée pendant cette session")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                Section("Qualité audio") {
                     NavigationLink {
                         AddonsView()
                     } label: {
-                        LabeledContent {
-                            Text(addons.active.isEmpty ? "YouTube seul" : "\(addons.active.count) addon(s)")
-                        } label: {
-                            Label("Sources Hi-Res", systemImage: "waveform.badge.plus")
-                        }
+                        SettingsLabel(icon: "puzzlepiece.extension", title: "Sources",
+                                      subtitle: "D'où vient l'audio et l'ordre utilisé",
+                                      value: addons.active.isEmpty ? nil : "\(addons.active.count)")
                     }
-                } header: {
-                    Text("Lecture")
-                } footer: {
-                    Text("Sans Premium, YouTube plafonne à l'AAC 128 kbps : c'est ce que l'appli prend toujours, le 96 kbps n'est qu'un dernier recours. Pour du FLAC ou du Hi-Res, ajoute un addon.")
+                    qualityRow(title: "En Wi-Fi", icon: "wifi", selection: $wifiQuality, inUse: !canvasSettings.metered)
+                    qualityRow(title: "En données mobiles", icon: "antenna.radiowaves.left.and.right",
+                               selection: $cellularQuality, inUse: canvasSettings.metered)
                 }
                 Section {
-                    Toggle(isOn: $canvasSettings.animatedCanvas) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Pochette animée", systemImage: "play.square.stack")
-                            Text("Lit la vidéo en boucle que proposent certaines sorties au lieu d'une pochette fixe")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                    ForEach(SettingsCategory.allCases) { category in
+                        NavigationLink {
+                            SettingsCategoryPage(category: category)
+                        } label: {
+                            SettingsLabel(icon: category.icon, title: category.title)
                         }
                     }
-                    // Part of the switch above, and only while it is on.
-                    if canvasSettings.animatedCanvas {
-                        Toggle("Lire la pochette animée avec les données mobiles", isOn: $canvasSettings.canvasOverCellular)
-                            .padding(.leading, 36)
-                    }
-                    Toggle(isOn: $showQueueHistory) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Afficher l'historique de la file", systemImage: "clock.arrow.circlepath")
-                            Text("Affiche jusqu'à 25 titres déjà écoutés au-dessus de « En cours de lecture » dans la file")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle(isOn: $swipeToPlayNext) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Lire ensuite en glissant", systemImage: "text.line.first.and.arrowtriangle.forward")
-                            Text(swipeToPlayNext ? "Glisser une chanson la fait jouer ensuite"
-                                                 : "Lorsque c'est désactivé, glisser ajoute la chanson à la fin de la file d'attente")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text("Lecteur")
-                }
-                Section("Paroles") {
-                    NavigationLink {
-                        LyricsSettingsView()
-                    } label: {
-                        Label("Sources et affichage", systemImage: "quote.bubble")
-                    }
-                }
-                Section("Bibliothèque") {
-                    Button("Effacer l'historique d'écoute", role: .destructive) { library.clearHistory() }
                 }
                 Section("À propos") {
                     LabeledContent("Version", value: version)
@@ -132,8 +154,306 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
-            .navigationTitle("Réglages")
-            .navigationBarTitleDisplayMode(.inline)
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Rechercher dans les paramètres")
+        .navigationTitle("Paramètres")
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    /// With a query, the matching rows answer here, under their pages' names.
+    @ViewBuilder private var searchResults: some View {
+        let hits = SettingsCategory.allCases.filter { category in
+            category.rows.contains { $0.matches(query) }
+        }
+        if hits.isEmpty {
+            Text("Aucun paramètre ne correspond à « \(query) »")
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(hits) { category in
+                Section(category.title) {
+                    ForEach(category.rows.filter { $0.matches(query) }) { SettingsRowView(row: $0) }
+                }
+            }
+        }
+    }
+
+    private var accountRow: some View {
+        HStack(spacing: 12) {
+            AccountBadge(size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Compte et intégrations")
+                Text(account.session?.handle ?? (account.isSignedIn ? "Connecté" : "Non connecté"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func qualityRow(title: String, icon: String, selection: Binding<String>, inUse: Bool) -> some View {
+        NavigationLink {
+            QualityChoicePage(title: title, selection: selection)
+        } label: {
+            SettingsLabel(icon: icon, title: title, badge: inUse ? "Utilisé" : nil,
+                          value: (AudioQuality(rawValue: selection.wrappedValue) ?? .medium).label)
+        }
+    }
+}
+
+/// A row's glyph, title, grey line under it, and its value at the trailing edge (SettingsRow).
+struct SettingsLabel: View {
+    let icon: String
+    let title: String
+    var subtitle: String? = nil
+    var badge: String? = nil
+    var value: String? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 17))
+                .foregroundStyle(Theme.primary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if let badge {
+                        Text(badge)
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.primary.opacity(0.18), in: Capsule())
+                            .foregroundStyle(Theme.primary)
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if let value {
+                Text(value).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// A toggle drawn as a SettingsRow with its switch.
+struct SettingsToggle: View {
+    let icon: String
+    let title: String
+    var subtitle: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            SettingsLabel(icon: icon, title: title, subtitle: subtitle)
+        }
+    }
+}
+
+/// One category as a page of its own.
+struct SettingsCategoryPage: View {
+    let category: SettingsCategory
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(category.rows) { SettingsRowView(row: $0) }
+            }
+        }
+        .navigationTitle(category.title)
+        .navigationBarTitleDisplayMode(.large)
+    }
+}
+
+/// Every row's control, wherever it is drawn: on its page or in search results.
+struct SettingsRowView: View {
+    let row: SettingsRowID
+
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerModel
+    @ObservedObject private var canvasSettings = CanvasSettings.shared
+    @ObservedObject private var lyrics = LyricsSettings.shared
+    @AppStorage(AppPrefs.loudnessNormalization) private var loudness = true
+    @AppStorage(AppPrefs.loudnessOffOnSpeaker) private var loudnessOffOnSpeaker = true
+    @AppStorage(AppPrefs.hideRecents) private var hideRecents = false
+    @AppStorage(AppPrefs.hideHomeVideos) private var hideHomeVideos = false
+    @AppStorage(AppPrefs.hideTopPicks) private var hideTopPicks = false
+    @AppStorage(AppPrefs.hideHomeMoods) private var hideHomeMoods = false
+    @AppStorage(AppPrefs.squareVideoThumbnails) private var squareVideos = false
+    @AppStorage(AppPrefs.showTotalDuration) private var showTotalDuration = false
+    @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
+    @AppStorage(AppPrefs.hideSongStatus) private var hideSongStatus = false
+    @AppStorage(AppPrefs.showNerdStats) private var showNerdStats = false
+    @AppStorage(QueuePrefs.showHistoryKey) private var showQueueHistory = false
+    @AppStorage(QueuePrefs.swipeToPlayNextKey) private var swipeToPlayNext = false
+    @State private var cacheBytes = URLCache.shared.currentDiskUsage
+    @State private var historyCleared = false
+
+    var body: some View {
+        switch row {
+        case .loudness:
+            SettingsToggle(icon: "speaker.wave.2", title: "Normalisation du volume",
+                           subtitle: "Ramène chaque titre à la même intensité sonore", isOn: $loudness)
+                .onChange(of: loudness) { player.applyLoudness() }
+        case .loudnessSpeaker:
+            if loudness {
+                Toggle("Désactiver sur le haut-parleur du téléphone", isOn: $loudnessOffOnSpeaker)
+                    .padding(.leading, 40)
+                    .onChange(of: loudnessOffOnSpeaker) { player.applyLoudness() }
+            }
+        case .hideRecents:
+            SettingsToggle(icon: "eye.slash", title: "Masquer Récents", isOn: $hideRecents)
+        case .hideHomeVideos:
+            SettingsToggle(icon: "eye.slash", title: "Masquer les vidéos de l'accueil",
+                           subtitle: "Les étagères faites seulement de vidéos disparaissent aussi. La recherche, les artistes et les playlists les montrent toujours",
+                           isOn: $hideHomeVideos)
+        case .hideTopPicks:
+            SettingsToggle(icon: "sparkles", title: "Masquer Top Picks pour vous", isOn: $hideTopPicks)
+        case .hideHomeMoods:
+            SettingsToggle(icon: "star", title: "Masquer Trouvez votre humeur", isOn: $hideHomeMoods)
+        case .squareVideos:
+            SettingsToggle(icon: "square.grid.2x2", title: "Miniatures vidéo carrées",
+                           subtitle: "Affiche les clips en carré partout, lecteur compris", isOn: $squareVideos)
+        case .showTotalDuration:
+            SettingsToggle(icon: "timer", title: "Afficher la durée totale",
+                           subtitle: "Affiche la durée complète du titre au lieu du temps restant",
+                           isOn: $showTotalDuration)
+        case .animatedCover:
+            SettingsToggle(icon: "play.square.stack", title: "Pochette animée",
+                           subtitle: "Lit la vidéo en boucle que proposent certaines sorties au lieu d'une pochette fixe",
+                           isOn: $canvasSettings.animatedCanvas)
+            // Part of the switch above, and only while it is on.
+            if canvasSettings.animatedCanvas {
+                Toggle("Lire la pochette animée avec les données mobiles", isOn: $canvasSettings.canvasOverCellular)
+                    .padding(.leading, 40)
+            }
+        case .hideLyricsPreview:
+            SettingsToggle(icon: "quote.bubble", title: "Masquer les paroles",
+                           subtitle: "Masque la ligne de paroles dans le lecteur",
+                           isOn: Binding(get: { !lyrics.showPreview }, set: { lyrics.showPreview = !$0 }))
+        case .lyricsSources:
+            NavigationLink {
+                LyricsSettingsView()
+            } label: {
+                SettingsLabel(icon: "text.quote", title: "Sources des paroles")
+            }
+        case .imageCache:
+            Button {
+                URLCache.shared.removeAllCachedResponses()
+                cacheBytes = URLCache.shared.currentDiskUsage
+            } label: {
+                SettingsLabel(icon: "photo.stack", title: "Vider le cache des images",
+                              value: ByteCountFormatter.string(fromByteCount: Int64(cacheBytes), countStyle: .file))
+            }
+            .foregroundStyle(.primary)
+        case .listeningHistory:
+            Button(role: .destructive) {
+                library.clearHistory()
+                historyCleared = true
+            } label: {
+                SettingsLabel(icon: "clock.arrow.circlepath", title: "Effacer l'historique d'écoute",
+                              value: historyCleared ? "Effacé" : nil)
+            }
+        case .playNextOnSwipe:
+            SettingsToggle(icon: "text.line.first.and.arrowtriangle.forward", title: "Lire ensuite en glissant",
+                           subtitle: swipeToPlayNext ? "Glisser une chanson la fait jouer ensuite"
+                               : "Lorsque c'est désactivé, glisser ajoute la chanson à la fin de la file d'attente",
+                           isOn: $swipeToPlayNext)
+        case .dontRepeat:
+            SettingsToggle(icon: "repeat", title: "Ne pas répéter les chansons dans la session actuelle",
+                           subtitle: "La lecture automatique ne proposera pas une chanson déjà jouée ou suggérée pendant cette session",
+                           isOn: $player.dontRepeatSuggestions)
+        case .hideVolumeBar:
+            SettingsToggle(icon: "speaker.slash", title: "Masquer la barre de volume",
+                           subtitle: "Retire le curseur de volume du lecteur principal", isOn: $hideVolumeBar)
+        case .queueHistory:
+            SettingsToggle(icon: "clock.arrow.circlepath", title: "Afficher l'historique de la file",
+                           subtitle: "Affiche jusqu'à 25 titres déjà écoutés au-dessus de « En cours de lecture » dans la file",
+                           isOn: $showQueueHistory)
+        case .hideSongStatus:
+            SettingsToggle(icon: "text.badge.minus", title: "Masquer le statut du titre",
+                           subtitle: "Masque le texte « Lecture depuis » ou « Lu par » dans le lecteur principal",
+                           isOn: $hideSongStatus)
+        case .nerdStats:
+            SettingsToggle(icon: "chart.bar.doc.horizontal", title: "Afficher les statistiques techniques",
+                           subtitle: "Codec, débit et fréquence d'échantillonnage sur le lecteur", isOn: $showNerdStats)
+        }
+    }
+}
+
+/// A quality ceiling's options in a card, the one in force ticked (SettingsChoicePage).
+struct QualityChoicePage: View {
+    let title: String
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(AudioQuality.allCases) { quality in
+                    Button {
+                        selection = quality.rawValue
+                        dismiss()
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(quality.label).foregroundStyle(.primary)
+                                Text("\(quality.detail) · \(quality.hourly)")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if selection == quality.rawValue {
+                                Image(systemName: "checkmark").foregroundStyle(Theme.primary)
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                Text("Sans Premium, YouTube plafonne à l'AAC 128 kbps. Pour du FLAC ou du Hi-Res, ajoute un addon dans Sources. Le changement vaut à partir du titre suivant.")
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Compte et intégrations: the YouTube Music session.
+struct AccountSettingsView: View {
+    @EnvironmentObject private var account: AccountStore
+    @State private var showLogin = false
+
+    var body: some View {
+        List {
+            Section {
+                if let session = account.session {
+                    HStack(spacing: 12) {
+                        AccountBadge(size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(session.name ?? "Compte YouTube Music").font(.headline)
+                            if let handle = session.handle { Text(handle).font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                    }
+                    Button("Se déconnecter", role: .destructive) { account.signOut() }
+                } else {
+                    Button {
+                        showLogin = true
+                    } label: {
+                        Label("Se connecter à YouTube Music", systemImage: "person.crop.circle.badge.plus")
+                    }
+                }
+            } header: {
+                Text("YouTube Music")
+            } footer: {
+                if !account.isSignedIn {
+                    Text("Ton accueil personnalisé, tes playlists, tes titres aimés et tes mixes. La session reste sur le téléphone, dans le trousseau.")
+                }
+            }
+        }
+        .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
+        .navigationTitle("Compte et intégrations")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

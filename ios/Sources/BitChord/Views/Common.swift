@@ -99,7 +99,7 @@ struct SongRow: View {
                 Spacer().frame(width: Theme.gutter)
             } else {
                 Artwork(url: song.thumbnailURL, cornerRadius: 8)
-                    .frame(width: song.isVideo ? 52 * 16 / 9 : 52, height: 52)
+                    .frame(width: VideoThumbnails.width(song.isVideo, height: 52), height: 52)
                     .thumbnailBorder(cornerRadius: 8)
                 Spacer().frame(width: 14)
             }
@@ -265,7 +265,7 @@ struct ItemRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Artwork(url: item.thumbnailURL, cornerRadius: 7)
-                .frame(width: item.isVideo ? 48 * 16 / 9 : 48, height: 48)
+                .frame(width: VideoThumbnails.width(item.isVideo, height: 48), height: 48)
                 .thumbnailBorder(cornerRadius: 7)
                 .overlay { if isCurrent && player.isPlaying { SearchPlayingBars() } }
             Spacer().frame(width: 12)
@@ -326,9 +326,11 @@ struct VideoShelfCard: View {
     @EnvironmentObject private var player: PlayerModel
 
     var body: some View {
+        // Square video thumbnails: the shelf's cards take an album's size (VIDEO_CARD_WIDTH).
+        let width = VideoThumbnails.square ? Theme.shelfCardWidth : self.width
         VStack(alignment: .leading, spacing: 0) {
             Artwork(url: item.thumbnailURL, cornerRadius: 12)
-                .frame(width: width, height: width * 9 / 16)
+                .frame(width: width, height: VideoThumbnails.square ? width : width * 9 / 16)
                 .thumbnailBorder(cornerRadius: 12)
                 .overlay {
                     if let videoId = item.videoId, player.current?.videoId == videoId, player.isPlaying {

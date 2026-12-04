@@ -50,6 +50,7 @@ final class PlayerModel: ObservableObject {
     private var itemObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
     /// The AutoPlay top-up in flight, and the track it was seeded for.
     private var autoplayTask: Task<Void, Never>?
@@ -91,6 +92,12 @@ final class PlayerModel: ObservableObject {
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             let status = player.timeControlStatus
             Task { @MainActor in self?.timeControlChanged(status) }
+        }
+        // Headphones in or out: normalisation may be off on the phone's speaker.
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyLoudness() } }
         }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
@@ -450,7 +457,34 @@ final class PlayerModel: ObservableObject {
             // None of them has it: don't ask them again for this track.
             for addon in addons { triedClients.insert(AddonResolver.label(addon)) }
         }
-        return try await StreamResolver.resolve(videoId: song.videoId, excluding: triedClients)
+        let ceiling = AppPrefs.quality(metered: CanvasSettings.shared.metered).maxKbps
+        return try await StreamResolver.resolve(videoId: song.videoId, excluding: triedClients, maxKbps: ceiling)
+    }
+
+    /// Stats for nerds: the stream playing, where it came from, and the
+    /// gain normalisation puts on it.
+    var nerdStats: String? {
+        guard let stream = currentStream else { return nil }
+        var parts = [stream.format, stream.client]
+        if let db = stream.loudnessDb {
+            let gain = AppPrefs.loudnessOn ? min(max(-db, -15), 0) : 0
+            parts.append(String(format: "loudness %+.1f dB · gain %+.1f dB", db, gain))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Loudness normalisation (loudnessGainMbFor): the track brought to
+    /// YouTube's reference level, between -15 and +3 dB. AVPlayer cannot go
+    /// past full volume, so a quiet track stays as it is.
+    func applyLoudness() {
+        let onSpeaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
+        guard AppPrefs.loudnessOn, !(onSpeaker && AppPrefs.loudnessOffOnSpeakerOn),
+              let db = currentStream?.loudnessDb else {
+            player.volume = 1
+            return
+        }
+        let gain = min(max(-db, -15), 3)
+        player.volume = Float(min(1, pow(10, gain / 20)))
     }
 
     private func attach(_ stream: ResolvedStream, resumeAt: Double = 0) {
@@ -491,6 +525,7 @@ final class PlayerModel: ObservableObject {
         }
         try? AVAudioSession.sharedInstance().setActive(true)
         player.replaceCurrentItem(with: item)
+        applyLoudness()
         if resumeAt > 1 {
             player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
         }

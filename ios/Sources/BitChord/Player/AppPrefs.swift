@@ -1,0 +1,65 @@
+import Foundation
+
+/// The settings Android keeps in AppSettings that only change what a screen
+/// draws: each a UserDefaults key, read with @AppStorage where it is shown.
+enum AppPrefs {
+    // Content preferences
+    static let hideRecents = "content.hideRecents"
+    static let hideHomeVideos = "content.hideHomeVideos"
+    static let hideTopPicks = "content.hideTopPicks"
+    static let hideHomeMoods = "content.hideHomeMoods"
+    static let squareVideoThumbnails = "content.squareVideoThumbnails"
+
+    // Playback
+    static let loudnessNormalization = "player.loudnessNormalization"
+    static let loudnessOffOnSpeaker = "player.loudnessOffOnSpeaker"
+    static let wifiQuality = "audio.qualityWifi"
+    static let cellularQuality = "audio.qualityCellular"
+
+    // Appearance
+    static let showTotalDuration = "player.showTotalDuration"
+
+    // Miscellaneous
+    static let hideVolumeBar = "player.hideVolumeBar"
+    static let hideSongStatus = "player.hideSongStatus"
+    static let showNerdStats = "player.showNerdStats"
+
+    /// Loudness normalisation is on until turned off, as on Android.
+    static var loudnessOn: Bool {
+        UserDefaults.standard.object(forKey: loudnessNormalization) as? Bool ?? true
+    }
+
+    /// Off on the phone's own speaker until turned off, as on Android.
+    static var loudnessOffOnSpeakerOn: Bool {
+        UserDefaults.standard.object(forKey: loudnessOffOnSpeaker) as? Bool ?? true
+    }
+
+    /// The ceiling for this connection (AudioQuality.maxKbps).
+    static func quality(metered: Bool) -> AudioQuality {
+        let raw = UserDefaults.standard.string(forKey: metered ? cellularQuality : wifiQuality)
+        return raw.flatMap(AudioQuality.init(rawValue:)) ?? .medium
+    }
+}
+
+/// Android's streaming ceilings, as far as a free account reaches on iOS:
+/// Low keeps to the ~48 kbps AAC rung, Medium takes the best AAC there is.
+/// High and Lossless come from the addons, which have their own page.
+enum AudioQuality: String, CaseIterable, Identifiable {
+    case low, medium
+
+    var id: String { rawValue }
+    var label: String { self == .low ? "Faible" : "Moyenne" }
+    var detail: String { self == .low ? "~48 kbps · plus petit téléchargement" : "Meilleure disponible · AAC ~128 kbps" }
+    var hourly: String { self == .low ? "22 Mo/h" : "58 Mo/h" }
+    var maxKbps: Int { self == .low ? 64 : .max }
+}
+
+/// Music videos drawn square rather than 16:9 everywhere (VideoThumbnails).
+enum VideoThumbnails {
+    static var square: Bool { UserDefaults.standard.bool(forKey: AppPrefs.squareVideoThumbnails) }
+
+    /// The width of a video's thumbnail `height` tall.
+    static func width(_ isVideo: Bool, height: CGFloat) -> CGFloat {
+        isVideo && !square ? height * 16 / 9 : height
+    }
+}

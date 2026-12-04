@@ -67,6 +67,18 @@ struct HomeShelf: Identifiable {
     }
 }
 
+extension Array where Element == HomeShelf {
+    /// These shelves without their music videos, and without any shelf that leaves empty.
+    func withoutVideos() -> [HomeShelf] {
+        compactMap { shelf in
+            if shelf.layout == .video { return nil }
+            var copy = shelf
+            copy.items = shelf.items.filter { !$0.isVideo }
+            return copy.items.isEmpty ? nil : copy
+        }
+    }
+}
+
 /// An album, playlist, artist or mood page.
 struct BrowsePage {
     var title: String

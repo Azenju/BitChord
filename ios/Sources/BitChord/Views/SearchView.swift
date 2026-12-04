@@ -657,7 +657,7 @@ private struct TypeaheadSongRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Artwork(url: song.thumbnailURL, cornerRadius: 8)
-                .frame(width: song.isVideo ? 52 * 16 / 9 : 52, height: 52)
+                .frame(width: VideoThumbnails.width(song.isVideo, height: 52), height: 52)
                 .thumbnailBorder(cornerRadius: 8)
                 .overlay {
                     if player.current?.videoId == song.videoId && player.isPlaying { SearchPlayingBars() }
@@ -729,7 +729,7 @@ private struct TopResultCard: View {
             Spacer().frame(height: 10)
             HStack(spacing: 0) {
                 Artwork(url: song.thumbnailURL, cornerRadius: 10)
-                    .frame(width: song.isVideo ? 72 * 16 / 9 : 72, height: 72)
+                    .frame(width: VideoThumbnails.width(song.isVideo, height: 72), height: 72)
                 Spacer().frame(width: 14)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(song.title)

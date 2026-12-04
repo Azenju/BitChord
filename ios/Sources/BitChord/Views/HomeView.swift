@@ -123,6 +123,18 @@ struct HomeView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var topPicks = TopPicksModel.shared
     @State private var showMoods = false
+    @AppStorage(AppPrefs.hideRecents) private var hideRecents = false
+    @AppStorage(AppPrefs.hideHomeVideos) private var hideHomeVideos = false
+    @AppStorage(AppPrefs.hideTopPicks) private var hideTopPicks = false
+    @AppStorage(AppPrefs.hideHomeMoods) private var hideHomeMoods = false
+
+    /// Only what Home draws: Top Picks reads the unfiltered feed.
+    private func visible(_ shelves: [HomeShelf]) -> [HomeShelf] {
+        var shelves = shelves
+        if hideRecents { shelves.removeAll { $0.title == InnerTube.recentsTitle } }
+        if hideHomeVideos { shelves = shelves.withoutVideos() }
+        return shelves
+    }
 
     var body: some View {
         ScrollView {
@@ -132,22 +144,25 @@ struct HomeView: View {
                     SignInBanner { showSettings = true }
                         .padding(.bottom, 8)
                 }
-                if let picks = topPicks.picks, !picks.isEmpty {
+                if hideTopPicks {
+                    EmptyView()
+                } else if let picks = topPicks.picks, !picks.isEmpty {
                     TopPicksShelf(picks: picks, listenerName: account.session?.name)
                 } else if topPicks.picks == nil && topPicks.loading {
                     TopPicksSkeleton()
                 }
                 switch feed.state {
                 case .loading:
-                    if feed.recentlyPlayedLoading { RecentlyPlayedSkeleton() }
+                    if feed.recentlyPlayedLoading && !hideRecents { RecentlyPlayedSkeleton() }
                     FeedSkeleton()
                 case .failure(let message):
                     MessageState(message: message, actionLabel: "Réessayer") { Task { await load() } }
-                case .success(let shelves):
-                    if feed.recentlyPlayedLoading { RecentlyPlayedSkeleton() }
+                case .success(let all):
+                    let shelves = visible(all)
+                    if feed.recentlyPlayedLoading && !hideRecents { RecentlyPlayedSkeleton() }
                     ForEach(Array(shelves.enumerated()), id: \.element.id) { index, shelf in
                         // Find Your Mood follows the lead shelf, as on Apple Music's Home.
-                        if index == 1 { FindYourMoodShelf { showMoods = true } }
+                        if index == 1 && !hideHomeMoods { FindYourMoodShelf { showMoods = true } }
                         ShelfSection(shelf: shelf, index: index)
                             .onAppear { if index >= shelves.count - 3 { feed.loadMore() } }
                     }

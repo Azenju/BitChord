@@ -15,6 +15,9 @@ struct ResolvedStream {
     /// Audio-only AAC (itag 140, ~128 kbps): the best YouTube gives without
     /// Premium that AVPlayer can play. Anything else is a fallback.
     var isBestAudio = false
+    /// How much louder than YouTube's reference the track is
+    /// (playerConfig.audioConfig.loudnessDb), for loudness normalisation.
+    var loudnessDb: Double? = nil
 }
 
 /// Finds a URL AVPlayer can play for a video id, without NewPipe, PO tokens
@@ -26,7 +29,8 @@ enum StreamResolver {
     static func resolve(
         videoId: String,
         excluding: Set<String> = [],
-        using clients: [ClientInfo] = clients
+        using clients: [ClientInfo] = clients,
+        maxKbps: Int = .max
     ) async throws -> ResolvedStream {
         var reasons: [String] = []
         // A client that only offers the 96 kbps video file is kept in reserve
@@ -35,7 +39,7 @@ enum StreamResolver {
         for client in clients where !excluding.contains(client.label) {
             do {
                 let response = try await InnerTube.shared.player(videoId: videoId, client: client)
-                if let stream = stream(from: response, client: client) {
+                if let stream = stream(from: response, client: client, maxKbps: maxKbps) {
                     if stream.isBestAudio { return stream }
                     if fallback == nil { fallback = stream }
                     continue
@@ -49,7 +53,7 @@ enum StreamResolver {
         throw InnerTubeError.noStream(reasons.joined(separator: " ; "))
     }
 
-    static func stream(from response: JSON, client: ClientInfo) -> ResolvedStream? {
+    static func stream(from response: JSON, client: ClientInfo, maxKbps: Int = .max) -> ResolvedStream? {
         guard response.o("playabilityStatus")?.s("status") == "OK",
               let data = response.o("streamingData") else { return nil }
         var headers: [String: String] = [:]
@@ -57,20 +61,25 @@ enum StreamResolver {
             headers["User-Agent"] = client.userAgent
             headers["Accept"] = "*/*"
         }
+        let loudness = (response.o("playerConfig")?.o("audioConfig")?["loudnessDb"] as? NSNumber)?.doubleValue
         func make(_ format: JSON, _ kind: String) -> ResolvedStream? {
             guard let url = format.s("url").flatMap(URL.init(string:)) else { return nil }
             let itag = format.int("itag").map(String.init) ?? "?"
             let kbps = (format.int("averageBitrate") ?? format.int("bitrate")).map { " \($0 / 1000) kbps" } ?? ""
             let label = kind == "audio/mp4" ? "AAC\(kbps)" : "AAC ~96 kbps (vidéo)"
             return ResolvedStream(url: url, headers: headers, isHLS: false, client: client.label,
-                                  format: "\(label) · itag \(itag)", isBestAudio: kind == "audio/mp4")
+                                  format: "\(label) · itag \(itag)", isBestAudio: kind == "audio/mp4",
+                                  loudnessDb: loudness)
         }
 
         // 1. Audio-only AAC in MP4: what AVPlayer plays natively (not Opus/WebM).
         let audio = data.a("adaptiveFormats")
             .filter { ($0.s("mimeType") ?? "").hasPrefix("audio/mp4") && $0.s("url") != nil }
             .sorted { ($0.int("bitrate") ?? 0) > ($1.int("bitrate") ?? 0) }
-        if let best = audio.first, let stream = make(best, "audio/mp4") { return stream }
+        // Under a ceiling (Low), the best rung beneath it; the lightest when none is.
+        let capped = maxKbps == .max ? audio.first
+            : audio.first(where: { ($0.int("bitrate") ?? 0) <= maxKbps * 1000 }) ?? audio.last
+        if let best = capped, let stream = make(best, "audio/mp4") { return stream }
 
         // 2. Progressive MP4 (video + AAC audio in one file), e.g. itag 18.
         let progressive = data.a("formats")
@@ -80,7 +89,8 @@ enum StreamResolver {
 
         // 3. HLS, which AVPlayer reads directly.
         if let hls = data.s("hlsManifestUrl").flatMap(URL.init(string:)) {
-            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.label, format: "AAC (HLS)")
+            return ResolvedStream(url: hls, headers: headers, isHLS: true, client: client.label, format: "AAC (HLS)",
+                                  loudnessDb: loudness)
         }
         return nil
     }

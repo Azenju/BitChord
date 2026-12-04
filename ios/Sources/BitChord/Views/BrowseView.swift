@@ -785,7 +785,7 @@ private struct ArtistTopSongs: View {
         let isCurrent = player.current?.videoId == song.videoId
         return HStack(spacing: 12) {
             Artwork(url: song.thumbnailURL, cornerRadius: 7)
-                .frame(width: song.isVideo ? 48 * 16 / 9 : 48, height: 48)
+                .frame(width: VideoThumbnails.width(song.isVideo, height: 48), height: 48)
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title)
                     .font(Typo.titleMedium)
@@ -955,7 +955,7 @@ private struct SuggestedSongRow: View {
         let isCurrent = player.current?.videoId == song.videoId
         HStack(spacing: 0) {
             Artwork(url: song.thumbnailURL, cornerRadius: 8)
-                .frame(width: song.isVideo ? 52 * 16 / 9 : 52, height: 52)
+                .frame(width: VideoThumbnails.width(song.isVideo, height: 52), height: 52)
                 .thumbnailBorder(cornerRadius: 8)
             Spacer().frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
