@@ -241,10 +241,10 @@ check(SearchHistoryEntry(id: "MPSPPshow", title: "t", subtitle: "", artworkURL: 
       && SearchHistoryEntry(id: "q:abc", title: "abc", subtitle: "", artworkURL: nil, entityType: .track).song == nil, "recents: shows and raw queries")
 
 // Motion artwork
-check(Canvas.fold("Beyoncé - CRAZY IN LOVE (feat. JAY-Z)") == "beyonce crazy in love feat jay z", "canvas: titles folded")
-check(Canvas.splitArtists("Daft Punk feat. Pharrell Williams & Nile Rodgers") == ["daft punk", "pharrell williams", "nile rodgers"],
-      "canvas: credits split: \(Canvas.splitArtists("Daft Punk feat. Pharrell Williams & Nile Rodgers"))")
-check(Canvas.cleaned("Get Lucky (Official Video) | Daft Punk") == "Get Lucky", "canvas: YouTube packaging dropped")
+check(CanvasRules.fold("Beyoncé - CRAZY IN LOVE (feat. JAY-Z)") == "beyonce crazy in love feat jay z", "canvas: titles folded")
+check(CanvasRules.splitArtists("Daft Punk feat. Pharrell Williams & Nile Rodgers") == ["daft punk", "pharrell williams", "nile rodgers"],
+      "canvas: credits split: \(CanvasRules.splitArtists("Daft Punk feat. Pharrell Williams & Nile Rodgers"))")
+check(CanvasRules.cleaned("Get Lucky (Official Video) | Daft Punk") == "Get Lucky", "canvas: YouTube packaging dropped")
 let clip = CanvasArtwork(url: URL(string: "https://a/c.mp4")!, title: "Get Lucky", artist: "Daft Punk, Pharrell Williams", album: "Random Access Memories")
 check(clip.matches(title: "GET LUCKY", artist: "Daft Punk", album: nil)
       && !clip.matches(title: "Get Lucky", artist: "Justice", album: nil)

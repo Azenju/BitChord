@@ -14,6 +14,11 @@ on:
       - 'ios/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
+    inputs:
+      typecheck_only:
+        description: "Only type-check the app against the iOS SDK and list every error (no .ipa)"
+        type: boolean
+        default: false
 
 # Read-only unless a job says otherwise.
 permissions:
@@ -62,9 +67,35 @@ jobs:
 
   # Manual only (Actions > iOS > Run workflow): the app is built with xtool on
   # Linux; the GitHub Mac stays available for when that is not an option.
+  # Manual only: every compile error in one list, without building or
+  # publishing anything (xtool stops at the first failing batch of files).
+  typecheck:
+    name: Type-check (iOS SDK)
+    if: github.event_name == 'workflow_dispatch' && inputs.typecheck_only
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+      - name: Type-check every file
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          find Sources/BitChord -name '*.swift' -print0 | xargs -0 \
+            xcrun swiftc -typecheck -sdk "$sdk" -target arm64-apple-ios17.0 \
+              -swift-version 5 -module-name BitChord 2>&1 | tee typecheck.log || true
+          echo "errors: $(grep -c ': error:' typecheck.log || true)"
+          ! grep -q ': error:' typecheck.log
+
   ipa:
     name: Unsigned .ipa
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.typecheck_only
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:

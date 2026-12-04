@@ -31,14 +31,14 @@ struct CanvasArtwork: Codable, Hashable {
     /// the album only when both sides know it.
     func matches(title wantTitle: String, artist wantArtist: String, album wantAlbum: String?) -> Bool {
         let titleOK = title == nil || wantTitle.trimmingCharacters(in: .whitespaces).isEmpty
-            || Canvas.fold(title!) == Canvas.fold(wantTitle)
-        let wanted = Canvas.splitArtists(wantArtist)
-        let ours = Canvas.splitArtists(artist ?? "")
+            || CanvasRules.fold(title!) == CanvasRules.fold(wantTitle)
+        let wanted = CanvasRules.splitArtists(wantArtist)
+        let ours = CanvasRules.splitArtists(artist ?? "")
         let artistOK = artist == nil || wantArtist.trimmingCharacters(in: .whitespaces).isEmpty
             || (!wanted.isEmpty && !ours.isEmpty && wanted.allSatisfy(ours.contains))
         let albumOK = (album ?? "").trimmingCharacters(in: .whitespaces).isEmpty
             || (wantAlbum ?? "").trimmingCharacters(in: .whitespaces).isEmpty
-            || Canvas.fold(album!) == Canvas.fold(wantAlbum!)
+            || CanvasRules.fold(album!) == CanvasRules.fold(wantAlbum!)
         return titleOK && artistOK && albumOK
     }
 
@@ -54,7 +54,7 @@ struct CanvasArtwork: Codable, Hashable {
 }
 
 /// The lookups and their shared rules (CanvasRepository.kt).
-enum Canvas {
+enum CanvasRules {
     /// The browser these catalogue endpoints expect; they refuse an unknown one.
     static let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
@@ -136,7 +136,7 @@ actor CanvasRepository {
 
     /// The clip for a song, or nil. Never throws.
     func canvas(for song: Song) async -> CanvasArtwork? {
-        let title = Canvas.cleaned(song.title), artist = Canvas.cleaned(song.artist)
+        let title = CanvasRules.cleaned(song.title), artist = CanvasRules.cleaned(song.artist)
         guard !title.isEmpty, !artist.isEmpty else { return nil }
         let album = song.album
         return await resolve("song|\(song.videoId)", withAlbum: album != nil) {
@@ -150,7 +150,7 @@ actor CanvasRepository {
 
     /// The clip for a release, for the album page's header.
     func canvas(album: String, artist: String) async -> CanvasArtwork? {
-        let name = Canvas.cleaned(album), credit = Canvas.cleaned(artist)
+        let name = CanvasRules.cleaned(album), credit = CanvasRules.cleaned(artist)
         guard !name.isEmpty, !credit.isEmpty else { return nil }
         return await resolve("album|\(name)|\(credit)", withAlbum: true) {
             await Self.firstHit([
@@ -211,16 +211,16 @@ actor AppleMusicCanvas {
     private var retryAfter = Date.distantPast
     private var rejected = Set<String>()
 
-    private var storefront: String { Canvas.region.lowercased() }
+    private var storefront: String { CanvasRules.region.lowercased() }
 
     func search(title: String, artist: String, album: String?) async -> CanvasArtwork? {
         guard let bearer = await bearer() else { return nil }
         var term = title.localizedCaseInsensitiveContains(artist) ? "" : artist + " "
         term += title
         if let album, !album.isEmpty, !title.localizedCaseInsensitiveContains(album) { term += " " + album }
-        guard let url = Canvas.url("\(Self.amp)/\(storefront)/search", [
+        guard let url = CanvasRules.url("\(Self.amp)/\(storefront)/search", [
             ("term", term), ("types", "songs"), ("limit", "10"), ("extend", "editorialVideo"), ("include", "albums"),
-        ]), let root = Canvas.object(await get(url, bearer: bearer)) else { return nil }
+        ]), let root = CanvasRules.object(await get(url, bearer: bearer)) else { return nil }
         let hits = ((root["results"] as? [String: Any])?["songs"] as? [String: Any])?["data"] as? [[String: Any]] ?? []
         let ranked = hits.compactMap { hit in Self.score(hit, title: title, artist: artist, album: album).map { ($0, hit) } }
             .sorted { $0.0 > $1.0 }
@@ -245,9 +245,9 @@ actor AppleMusicCanvas {
     func searchAlbum(album: String, artist: String) async -> CanvasArtwork? {
         guard let bearer = await bearer() else { return nil }
         let term = album.localizedCaseInsensitiveContains(artist) ? album : "\(artist) \(album)"
-        guard let url = Canvas.url("\(Self.amp)/\(storefront)/search", [
+        guard let url = CanvasRules.url("\(Self.amp)/\(storefront)/search", [
             ("term", term), ("types", "albums"), ("limit", "10"), ("extend", "editorialVideo"),
-        ]), let root = Canvas.object(await get(url, bearer: bearer)) else { return nil }
+        ]), let root = CanvasRules.object(await get(url, bearer: bearer)) else { return nil }
         let hits = ((root["results"] as? [String: Any])?["albums"] as? [String: Any])?["data"] as? [[String: Any]] ?? []
         let ranked = hits.compactMap { hit in
             Self.score(hit, title: album, artist: artist, album: album, albumIsSelf: true).map { ($0, hit) }
@@ -274,11 +274,11 @@ actor AppleMusicCanvas {
         let hitArtist = attributes["artistName"] as? String ?? ""
         let hitAlbum = albumIsSelf ? hitName : (attributes["albumName"] as? String ?? "")
         if isCompilation(hitName) || isCompilation(hitAlbum) { return nil }
-        let wanted = Canvas.splitArtists(artist), credited = Canvas.splitArtists(hitArtist)
+        let wanted = CanvasRules.splitArtists(artist), credited = CanvasRules.splitArtists(hitArtist)
         guard !wanted.isEmpty, !credited.isEmpty, wanted.allSatisfy(credited.contains) else { return nil }
 
         var score = 10
-        let wantTitle = Canvas.fold(title), gotTitle = Canvas.fold(hitName)
+        let wantTitle = CanvasRules.fold(title), gotTitle = CanvasRules.fold(hitName)
         if gotTitle == wantTitle {
             score += 15
         } else if gotTitle.contains(wantTitle) || wantTitle.contains(gotTitle) {
@@ -287,7 +287,7 @@ actor AppleMusicCanvas {
             score -= 10
         }
         if let album, !album.isEmpty, !hitAlbum.isEmpty {
-            let want = Canvas.fold(album), got = Canvas.fold(hitAlbum)
+            let want = CanvasRules.fold(album), got = CanvasRules.fold(hitAlbum)
             if got == want { score += 20 } else if got.contains(want) || want.contains(got) { score += 10 }
         }
         for word in editionWords {
@@ -318,8 +318,8 @@ actor AppleMusicCanvas {
     }
 
     private func fetchAlbum(_ id: String, bearer: String, title: String?, artist: String?) async -> CanvasArtwork? {
-        guard let url = Canvas.url("\(Self.amp)/\(storefront)/albums/\(id)", [("extend", "editorialVideo")]),
-              let album = (Canvas.object(await get(url, bearer: bearer))?["data"] as? [[String: Any]])?.first,
+        guard let url = CanvasRules.url("\(Self.amp)/\(storefront)/albums/\(id)", [("extend", "editorialVideo")]),
+              let album = (CanvasRules.object(await get(url, bearer: bearer))?["data"] as? [[String: Any]])?.first,
               let attributes = album["attributes"] as? [String: Any] else { return nil }
         let name = attributes["name"] as? String ?? ""
         if Self.isCompilation(name) { return nil }
@@ -359,7 +359,7 @@ actor AppleMusicCanvas {
         if let token, now < tokenExpires.addingTimeInterval(-60) { return token }
         if now < retryAfter { return nil }
         guard let page = URL(string: Self.webPlayer),
-              let html = (await Canvas.get(page)).0.flatMap({ String(data: $0, encoding: .utf8) }) else {
+              let html = (await CanvasRules.get(page)).0.flatMap({ String(data: $0, encoding: .utf8) }) else {
             retryAfter = now.addingTimeInterval(Self.tokenRetry)
             return nil
         }
@@ -369,7 +369,7 @@ actor AppleMusicCanvas {
         }
         for path in scripts {
             guard let url = URL(string: "https://music.apple.com\(path)"),
-                  let script = (await Canvas.get(url)).0.flatMap({ String(data: $0, encoding: .utf8) }) else { continue }
+                  let script = (await CanvasRules.get(url)).0.flatMap({ String(data: $0, encoding: .utf8) }) else { continue }
             var seen = Set<String>()
             let candidates = Self.matches(#"ey[A-Za-z0-9_-]+\.ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"#, in: script)
                 .filter { seen.insert($0).inserted && !rejected.contains($0) }
@@ -386,7 +386,7 @@ actor AppleMusicCanvas {
 
     /// A catalogue read; a 401 strikes the token off so the next lookup scrapes another.
     private func get(_ url: URL, bearer: String) async -> Data? {
-        let (data, status) = await Canvas.get(url, headers: [
+        let (data, status) = await CanvasRules.get(url, headers: [
             "Authorization": "Bearer \(bearer)",
             "Origin": "https://music.apple.com",
             "Referer": "https://music.apple.com/",
@@ -438,8 +438,8 @@ enum TidalCanvas {
 
     static func search(title: String, artist: String, album: String?) async -> CanvasArtwork? {
         let query = (album?.isEmpty ?? true) ? "\(artist) \(title)" : "\(album!) \(artist) \(title)"
-        guard let url = Canvas.url(search, [("query", query), ("limit", "10"), ("types", "TRACKS"), ("countryCode", Canvas.region)]),
-              let root = Canvas.object(await Canvas.get(url, headers: ["X-Tidal-Token": embedToken]).0),
+        guard let url = CanvasRules.url(search, [("query", query), ("limit", "10"), ("types", "TRACKS"), ("countryCode", CanvasRules.region)]),
+              let root = CanvasRules.object(await CanvasRules.get(url, headers: ["X-Tidal-Token": embedToken]).0),
               let items = (root["tracks"] as? [String: Any])?["items"] as? [[String: Any]] else { return nil }
         for track in items {
             guard let name = track["title"] as? String else { continue }
@@ -455,8 +455,8 @@ enum TidalCanvas {
     }
 
     static func searchAlbum(album: String, artist: String) async -> CanvasArtwork? {
-        guard let url = Canvas.url(search, [("query", "\(album) \(artist)"), ("limit", "10"), ("types", "ALBUMS"), ("countryCode", Canvas.region)]),
-              let root = Canvas.object(await Canvas.get(url, headers: ["X-Tidal-Token": embedToken]).0),
+        guard let url = CanvasRules.url(search, [("query", "\(album) \(artist)"), ("limit", "10"), ("types", "ALBUMS"), ("countryCode", CanvasRules.region)]),
+              let root = CanvasRules.object(await CanvasRules.get(url, headers: ["X-Tidal-Token": embedToken]).0),
               let items = (root["albums"] as? [String: Any])?["items"] as? [[String: Any]] else { return nil }
         for record in items {
             guard let name = record["title"] as? String else { continue }
@@ -470,9 +470,9 @@ enum TidalCanvas {
 
     /// Exact on the name, and every artist asked for credited.
     static func isMatch(_ name: String, _ artists: [String], want: String, wantArtist: String) -> Bool {
-        guard Canvas.fold(name) == Canvas.fold(want) else { return false }
-        let wanted = Canvas.splitArtists(wantArtist)
-        let credited = artists.map(Canvas.fold).filter { !$0.isEmpty }
+        guard CanvasRules.fold(name) == CanvasRules.fold(want) else { return false }
+        let wanted = CanvasRules.splitArtists(wantArtist)
+        let credited = artists.map(CanvasRules.fold).filter { !$0.isEmpty }
         return !wanted.isEmpty && !credited.isEmpty && wanted.allSatisfy(credited.contains)
     }
 
@@ -510,10 +510,10 @@ actor CommunityCanvas {
 
     /// Contributors write titles as they please, so this matches on containment; the album keeps it honest.
     static func find(in index: [Entry], title: String, artist: String, album: String?) -> CanvasArtwork? {
-        let wantTitle = Canvas.fold(title), wantArtist = Canvas.fold(artist)
-        let wantAlbum = album.map(Canvas.fold) ?? ""
+        let wantTitle = CanvasRules.fold(title), wantArtist = CanvasRules.fold(artist)
+        let wantAlbum = album.map(CanvasRules.fold) ?? ""
         guard let hit = index.first(where: { entry in
-            let song = Canvas.fold(entry.song), credited = Canvas.fold(entry.artist), listed = Canvas.fold(entry.album)
+            let song = CanvasRules.fold(entry.song), credited = CanvasRules.fold(entry.artist), listed = CanvasRules.fold(entry.album)
             let titleOK = !song.isEmpty && (wantTitle.contains(song) || song.contains(wantTitle))
             let artistOK = !credited.isEmpty && (wantArtist.contains(credited) || credited.contains(wantArtist))
             let albumOK = listed.isEmpty || wantAlbum.isEmpty || listed == wantAlbum
@@ -523,11 +523,11 @@ actor CommunityCanvas {
     }
 
     func searchAlbum(album: String, artist: String) async -> CanvasArtwork? {
-        let wantAlbum = Canvas.fold(album), wantArtist = Canvas.fold(artist)
+        let wantAlbum = CanvasRules.fold(album), wantArtist = CanvasRules.fold(artist)
         guard !wantAlbum.isEmpty else { return nil }
         guard let hit = await manifest().first(where: { entry in
-            let credited = Canvas.fold(entry.artist)
-            return Canvas.fold(entry.album) == wantAlbum && !credited.isEmpty
+            let credited = CanvasRules.fold(entry.artist)
+            return CanvasRules.fold(entry.album) == wantAlbum && !credited.isEmpty
                 && (wantArtist.contains(credited) || credited.contains(wantArtist))
         }) else { return nil }
         return CanvasArtwork(url: hit.url, title: hit.album, artist: hit.artist, album: hit.album)
@@ -537,7 +537,7 @@ actor CommunityCanvas {
         let now = Date()
         // A failed fetch is not retried for the same half hour, as on Android.
         if now.timeIntervalSince(fetchedAt) < Self.ttl { return entries }
-        let items = Canvas.object(await Canvas.get(Self.manifestURL).0)?["items"] as? [[String: Any]] ?? []
+        let items = CanvasRules.object(await CanvasRules.get(Self.manifestURL).0)?["items"] as? [[String: Any]] ?? []
         let parsed = Self.parse(items)
         // A failed fetch keeps whatever was already held.
         if !parsed.isEmpty { entries = parsed }
