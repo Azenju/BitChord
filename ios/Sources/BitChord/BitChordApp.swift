@@ -38,6 +38,7 @@ struct BitChordApp: App {
                 .environmentObject(account)
                 .tint(Theme.accent)
                 .preferredColorScheme(scheme)
+                .onAppear { PerformanceMode.shared.apply() }
         }
     }
 }

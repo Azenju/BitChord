@@ -2,10 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The settings' pages (SettingsCategory in SettingsSheet.kt), in Android's
-/// order. Downloads (left out for now), performance and language have
-/// nothing to set on iOS yet.
+/// order. Downloads are left out for now; the language is iOS's own setting.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case playback, content, appearance, localMusic, storage, yourData, miscellaneous
+    case playback, content, appearance, performance, localMusic, storage, yourData, miscellaneous
 
     var id: String { rawValue }
 
@@ -14,6 +13,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .playback: return "Lecture"
         case .content: return "Préférences de contenu"
         case .appearance: return "Apparence"
+        case .performance: return "Performance"
         case .localMusic: return "Musique locale"
         case .storage: return "Stockage"
         case .yourData: return "Sauvegarde et restauration"
@@ -26,6 +26,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .playback: return "play.circle"
         case .content: return "play.rectangle"
         case .appearance: return "paintbrush"
+        case .performance: return "speedometer"
         case .localMusic: return "music.note.house"
         case .storage: return "internaldrive"
         case .yourData: return "externaldrive.badge.timemachine"
@@ -41,6 +42,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
                                   .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
                                   .lyricsSources, .translationLanguage]
+        case .performance: return [.highPerformance, .refreshRate]
         case .localMusic: return [.localFolder, .allAudioFolders, .filterNonMusic]
         case .storage: return [.imageCache, .listeningHistory]
         case .yourData: return [.replay, .exportData, .importData]
@@ -57,6 +59,7 @@ enum SettingsRowID: String, Identifiable {
     case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
     case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
+    case highPerformance, refreshRate
     case localFolder, allAudioFolders, filterNonMusic
     case imageCache, listeningHistory
     case replay, exportData, importData
@@ -95,6 +98,8 @@ enum SettingsRowID: String, Identifiable {
         case .animatedCover: return ["Pochette animée", "canvas", "vidéo", "données mobiles", "cellulaire"]
         case .hideLyricsPreview: return ["Masquer les paroles", "paroles", "aperçu", "lyrics"]
         case .lyricsSources: return ["Sources des paroles", "paroles", "lrclib", "traduction", "lyrics"]
+        case .highPerformance: return ["Mode haute performance", "fréquence d'images", "taux de rafraîchissement", "hz", "batterie", "fluide", "promotion"]
+        case .refreshRate: return ["Taux de rafraîchissement", "hz", "fréquence d'images"]
         case .localFolder: return ["Dossier de musique locale", "dossier", "hors ligne", "fichiers", "local"]
         case .allAudioFolders: return ["Utiliser tous les dossiers audio", "dossier", "local"]
         case .filterNonMusic: return ["Filtrer l'audio non musical", "podcast", "enregistrement", "mémo vocal"]
@@ -355,6 +360,9 @@ struct SettingsRowView: View {
     @AppStorage(AudioEffects.spatialKey) private var spatialAudio = false
     @ObservedObject private var effects = AudioEffects.shared
     @State private var historyCleared = false
+    @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
+    @AppStorage(PerformanceMode.rateKey) private var refreshRate = 0
+    @State private var performanceWarning = false
     @ObservedObject private var localMusic = LocalMusic.shared
     @State private var pickingFolder = false
     @State private var importing = false
@@ -532,6 +540,43 @@ struct SettingsRowView: View {
                 SettingsLabel(icon: "slider.vertical.3", title: "Égaliseur",
                               subtitle: "Façonne le son dans BitChord",
                               value: effects.settings.enabled ? "Activé" : nil)
+            }
+        case .highPerformance:
+            SettingsToggle(icon: "gauge.with.dots.needle.67percent", title: "Mode haute performance",
+                           subtitle: highPerformance
+                               ? "\(PerformanceMode.shared.rate) Hz demandés. iOS peut le réduire si nécessaire."
+                               : "Utilise toutes les animations et le flou, et demande un taux de rafraîchissement plus élevé",
+                           isOn: Binding(get: { highPerformance }, set: { on in
+                               if on {
+                                   performanceWarning = true
+                               } else {
+                                   highPerformance = false
+                                   PerformanceMode.shared.apply()
+                               }
+                           }))
+                .alert("Avant d'activer", isPresented: $performanceWarning) {
+                    Button("Annuler", role: .cancel) {}
+                    Button("Activer") {
+                        highPerformance = true
+                        PerformanceMode.shared.apply()
+                    }
+                } message: {
+                    Text("Des taux de rafraîchissement plus élevés consomment plus de batterie, de CPU et de GPU, et peuvent faire chauffer votre appareil.")
+                }
+        case .refreshRate:
+            if highPerformance && PerformanceMode.supportedRates.count > 1 {
+                VStack(alignment: .leading, spacing: 12) {
+                    SettingsLabel(icon: "film.stack", title: "Taux de rafraîchissement")
+                    Picker("Taux de rafraîchissement", selection: Binding(
+                        get: { PerformanceMode.shared.rate },
+                        set: { refreshRate = $0; PerformanceMode.shared.apply() }
+                    )) {
+                        ForEach(PerformanceMode.supportedRates, id: \.self) { Text("\($0) Hz").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.leading, 40)
+                }
+                .padding(.vertical, 4)
             }
         case .localFolder:
             Button { pickingFolder = true } label: {

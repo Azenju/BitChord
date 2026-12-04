@@ -44,6 +44,8 @@ struct MeshGradientBackground: View {
     var driftMillis: Double = 8_000
     var blurRadius: CGFloat = 64
     var colorFade: Double = 1.4
+    /// "Mode haute performance": every frame the screen draws, not 30 a second.
+    @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
 
     private static let anchors: [CGPoint] = [
         CGPoint(x: 0.20, y: 0.25), CGPoint(x: 0.80, y: 0.20), CGPoint(x: 0.75, y: 0.80), CGPoint(x: 0.25, y: 0.75),
@@ -51,7 +53,7 @@ struct MeshGradientBackground: View {
     private static let speeds: [Double] = [1, -0.7, 0.85, -1.15]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !continuous || paused)) { context in
+        TimelineView(.animation(minimumInterval: highPerformance ? nil : 1.0 / 30, paused: !continuous || paused)) { context in
             let drift = continuous
                 ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: driftMillis * 4 / 1000)
                     / (driftMillis * 4 / 1000) * 2 * .pi

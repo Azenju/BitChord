@@ -580,6 +580,7 @@ private struct PlayerBackdrop: View {
     var theme = "default"
     /// "Réduire les animations": the backdrop holds still.
     var still = false
+    @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
 
     var body: some View {
         ZStack {
@@ -595,9 +596,9 @@ private struct PlayerBackdrop: View {
                         .opacity(0.8)
                 }
             } else if theme == "legacy" {
-                MeshGradientBackground(palette: legacyPalette, paused: still)
+                MeshGradientBackground(palette: legacyPalette, continuous: true, paused: still)
             } else if let image {
-                TimelineView(.animation(minimumInterval: 1 / 20, paused: still)) { context in
+                TimelineView(.animation(minimumInterval: highPerformance ? nil : 1 / 20, paused: still)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     GeometryReader { geo in
                         let side = max(geo.size.width, geo.size.height) * 1.5
