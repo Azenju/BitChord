@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var replayPage: ReplayStoryPage?
+    @State private var importingSpotify = false
 
     private enum LoadState { case idle, loading, failed, loaded }
 
@@ -39,7 +40,9 @@ struct LibraryView: View {
         [
             LibraryLink(id: "local-liked", title: "Favoris sur ce téléphone", icon: "star.fill", songs: library.liked),
             LibraryLink(id: "local-history", title: "Écoutés sur ce téléphone", icon: "clock.fill", songs: library.history),
-        ]
+        ] + library.playlists.map {
+            LibraryLink(id: "saved-" + $0.id, title: $0.title, icon: "music.note.list", songs: $0.songs)
+        }
     }
 
     var body: some View {
@@ -91,6 +94,18 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
+        .sheet(isPresented: $importingSpotify) {
+            SpotifyImportSheet(signedIn: account.isSignedIn) { playlistId, title in
+                if let playlistId {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        await load()
+                    }
+                    Navigator.shared.open(BrowseRoute(browseId: "VL" + playlistId, title: title))
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .alert("Nouvelle playlist", isPresented: $naming) {
             TextField("Nom", text: $newName)
             Button("Créer") { createPlaylist() }
@@ -136,8 +151,12 @@ struct LibraryView: View {
     /// The one shelf that can be written to: led by the card that makes a
     /// playlist while there are none, closed by it once there are.
     private func playlistShelf(_ shelf: HomeShelf) -> some View {
-        let card = AnyView(NewPlaylistCard {
-            if account.isSignedIn { newName = ""; naming = true } else { showLogin = true }
+        let card = AnyView(HStack(alignment: .top, spacing: Theme.libraryGridSpacing) {
+            NewPlaylistCard {
+                if account.isSignedIn { newName = ""; naming = true } else { showLogin = true }
+            }
+            NewPlaylistCard(icon: "square.and.arrow.down", title: "Importer depuis Spotify",
+                            subtitle: "Depuis un lien de playlist") { importingSpotify = true }
         })
         return gridShelf(shelf, leading: shelf.items.isEmpty ? card : nil, trailing: shelf.items.isEmpty ? nil : card)
     }
@@ -187,6 +206,13 @@ struct LibraryView: View {
             ForEach(Array(links.enumerated()), id: \.element.id) { index, link in
                 NavigationLink { SongListView(title: link.title, songs: link.songs) } label: { linkRow(link) }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if link.id.hasPrefix("saved-") {
+                            Button("Supprimer", systemImage: "trash", role: .destructive) {
+                                library.deletePlaylist(String(link.id.dropFirst("saved-".count)))
+                            }
+                        }
+                    }
                 if index < links.count - 1 {
                     Divider().overlay(Theme.outline).padding(.leading, Theme.gutter + 24 + 16)
                 }
@@ -216,6 +242,9 @@ struct LibraryView: View {
 
 /// The card that makes a playlist (NewShelfCard).
 private struct NewPlaylistCard: View {
+    var icon = "plus"
+    var title = "Nouvelle playlist"
+    var subtitle = "Enregistrée sur YouTube Music"
     let action: () -> Void
 
     var body: some View {
@@ -225,16 +254,16 @@ private struct NewPlaylistCard: View {
                     .fill(Theme.surfaceVariant)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay {
-                        Image(systemName: "plus")
+                        Image(systemName: icon)
                             .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(Theme.primary)
                     }
                     .padding(.bottom, 10)
-                Text("Nouvelle playlist")
+                Text(title)
                     .font(Typo.titleMedium)
                     .foregroundStyle(Theme.onBackground)
                     .lineLimit(1)
-                Text("Enregistrée sur YouTube Music")
+                Text(subtitle)
                     .font(Typo.bodyMedium)
                     .foregroundStyle(Theme.onSurfaceVariant)
                     .lineLimit(1)

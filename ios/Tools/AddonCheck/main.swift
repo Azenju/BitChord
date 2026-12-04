@@ -519,5 +519,27 @@ check(LocalLibrary.groups(localSet, by: .folders).map(\.title) == ["/", "Rock"],
 check(localSet[0].videoId == "local:Rock/b.mp3" && LocalLibrary.path(of: localSet[0].videoId) == "Rock/b.mp3"
       && LocalLibrary.durationText(3725) == "1:02:05", "local: ids and durations")
 
+// Spotify import
+check(SpotifyImport.playlistId("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc") == "37i9dQZF1DXcBWIGoYBM5M"
+      && SpotifyImport.playlistId("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M") == "37i9dQZF1DXcBWIGoYBM5M"
+      && SpotifyImport.playlistId("https://example.com/playlist/37i9dQZF1DXcBWIGoYBM5M") == nil
+      && SpotifyImport.playlistId("https://open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M") == nil, "spotify: playlist links")
+let embedHTML = #"<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","trackList":[{"title":"One More Time","subtitle":"Daft Punk"},{"title":" "}]}},"settings":{"session":{"accessToken":"tok"}}}}}}</script></html>"#
+if let embed = try? SpotifyImport.parseEmbed(embedHTML) {
+    check(embed.title == "Mix" && embed.tracks == [SpotifyImportTrack(title: "One More Time", artist: "Daft Punk")] && embed.token == "tok",
+          "spotify: the embed page reads")
+} else {
+    check(false, "spotify: the embed page reads")
+}
+let pathfinderPage = SpotifyImport.parsePathfinder(json(#"{"data":{"playlistV2":{"content":{"totalCount":150,"items":[{"itemV2":{"data":{"name":"Song","artists":{"items":[{"profile":{"name":"A"}},{"profile":{"name":"B"}}]}}}}]}}}}"#))
+check(pathfinderPage?.tracks == [SpotifyImportTrack(title: "Song", artist: "A, B")] && pathfinderPage?.total == 150, "spotify: a pathfinder page reads")
+let spotifyCandidates = [
+    Song(videoId: "v1", title: "One More Time (Official Video)", artist: "Daft Punk", isVideo: true),
+    Song(videoId: "s1", title: "One More Time", artist: "Someone Else"),
+    Song(videoId: "s2", title: "One More Time", artist: "Daft Punk"),
+]
+check(SpotifyImport.best(spotifyCandidates, for: SpotifyImportTrack(title: "One More Time", artist: "Daft Punk"))?.videoId == "s2",
+      "spotify: the song by the same artist wins")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

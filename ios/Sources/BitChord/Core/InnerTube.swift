@@ -438,9 +438,9 @@ final class InnerTube: @unchecked Sendable {
     }
 
     /// Creates a private playlist, optionally with songs; returns its id.
-    func createPlaylist(title: String, videoIds: [String] = []) async throws -> String {
+    func createPlaylist(title: String, videoIds: [String] = [], privacy: String = "PRIVATE") async throws -> String {
         try requireSession()
-        var extra: [String: Any] = ["title": title, "description": "", "privacyStatus": "PRIVATE"]
+        var extra: [String: Any] = ["title": title, "description": "", "privacyStatus": privacy]
         if !videoIds.isEmpty { extra["videoIds"] = videoIds }
         let response = try await post("playlist/create", extra: extra)
         try checkError(response)

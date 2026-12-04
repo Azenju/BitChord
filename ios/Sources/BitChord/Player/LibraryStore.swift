@@ -1,17 +1,46 @@
 import Foundation
 
-/// The on-device library: liked songs and listening history.
-/// (The YouTube Music account library comes with sign-in, later.)
+/// A playlist kept on this phone only (LocalPlaylistStore): a Spotify import
+/// made without a YouTube Music account, or one YouTube refused to create.
+struct SavedPlaylist: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var songs: [Song]
+}
+
+/// The on-device library: liked songs, listening history, playlists kept here.
 @MainActor
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
 
     @Published private(set) var liked: [Song] = []
     @Published private(set) var history: [Song] = []
+    @Published private(set) var playlists: [SavedPlaylist] = []
 
     private init() {
         liked = Self.load("library.liked")
         history = Self.load("library.history")
+        if let data = UserDefaults.standard.data(forKey: "library.playlists"),
+           let saved = try? JSONDecoder().decode([SavedPlaylist].self, from: data) {
+            playlists = saved
+        }
+    }
+
+    @discardableResult
+    func savePlaylist(title: String, songs: [Song]) -> SavedPlaylist {
+        let playlist = SavedPlaylist(id: UUID().uuidString, title: title, songs: songs)
+        playlists.insert(playlist, at: 0)
+        savePlaylists()
+        return playlist
+    }
+
+    func deletePlaylist(_ id: String) {
+        playlists.removeAll { $0.id == id }
+        savePlaylists()
+    }
+
+    private func savePlaylists() {
+        if let data = try? JSONEncoder().encode(playlists) { UserDefaults.standard.set(data, forKey: "library.playlists") }
     }
 
     func isLiked(_ song: Song) -> Bool {
@@ -27,7 +56,7 @@ final class LibraryStore: ObservableObject {
         }
         Self.save(liked, "library.liked")
         // Signed in, the star is YouTube Music's like too (Android rates the track).
-        if InnerTube.shared.session != nil {
+        if InnerTube.shared.session != nil, !LocalLibrary.isLocal(song.videoId) {
             Task {
                 do {
                     try await InnerTube.shared.rate(videoId: song.videoId, nowLiked ? .like : .indifferent)
