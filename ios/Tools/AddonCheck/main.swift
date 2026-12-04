@@ -318,5 +318,16 @@ let englishMoods = MixSections.group([mix("Feel Good Mix 1", "Feel Good Mix 1", 
 check(englishMoods.moods.first?.name == "Feel Good" && englishMoods.moods.first?.items.map(\.title) == ["Feel Good Supermix", "Feel Good Mix 1"],
       "mixes: an English mood keeps its name")
 
+// Pasted links
+check(MusicLink.parse("https://www.youtube.com/watch?v=col4Krj-05Y") == .track("col4Krj-05Y")
+      && MusicLink.parse("Écoute ça https://youtu.be/col4Krj-05Y?si=abc") == .track("col4Krj-05Y")
+      && MusicLink.parse("music.youtube.com/watch?v=abc&list=RDAMVMabc") == .track("abc")
+      && MusicLink.parse("https://music.youtube.com/playlist?list=OLAK5uy_x") == .page("VLOLAK5uy_x")
+      && MusicLink.parse("https://youtube.com/shorts/xyz") == .track("xyz")
+      && MusicLink.parse("https://music.youtube.com/channel/UCabc") == .page("UCabc")
+      && MusicLink.parse("https://music.youtube.com/search?q=daft+punk") != nil
+      && MusicLink.parse("daft punk") == nil && MusicLink.parse("https://example.com/watch?v=x") == nil,
+      "links: YouTube and YouTube Music links read")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

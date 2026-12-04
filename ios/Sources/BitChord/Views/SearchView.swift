@@ -264,10 +264,18 @@ struct SearchView: View {
     private var header: some View {
         VStack(spacing: 0) {
             SearchField(
-                query: Binding(get: { model.query }, set: { model.onQueryChange($0) }),
+                query: Binding(get: { model.query }, set: { text in
+                    // A pasted YouTube link opens what it names, at once.
+                    let wasLink = MusicLink.parse(model.query) != nil
+                    model.onQueryChange(text)
+                    if !wasLink, let link = MusicLink.parse(text) {
+                        fieldFocused = false
+                        openLink(link)
+                    }
+                }),
                 focused: $fieldFocused,
                 onSubmit: {
-                    model.submit()
+                    if let link = MusicLink.parse(model.query) { openLink(link) } else { model.submit() }
                     fieldFocused = false
                 }
             )
@@ -433,6 +441,28 @@ struct SearchView: View {
     private func play(_ song: Song) {
         model.record(SearchHistoryEntry(song: song))
         player.playRadio(song, source: Self.sourceLabel)
+    }
+
+    /// A YouTube or YouTube Music link: a video plays with its radio after it,
+    /// whether or not the YouTube Music catalogue lists it; a playlist, album
+    /// or artist opens; a shared search runs.
+    private func openLink(_ link: LinkRequest) {
+        switch link {
+        case .track(let id):
+            Navigator.shared.show("Ouverture du lien…")
+            Task { @MainActor in
+                let station = (try? await InnerTube.shared.radio(videoId: id)) ?? []
+                if let song = station.first(where: { $0.videoId == id }) {
+                    play(song)
+                } else {
+                    player.play([Song(videoId: id, title: "Vidéo YouTube", artist: "YouTube")], source: Self.sourceLabel)
+                }
+            }
+        case .page(let id):
+            Navigator.shared.open(BrowseRoute(browseId: id, title: ""))
+        case .search(let term):
+            model.searchFor(term)
+        }
     }
 
     private func open(_ item: BrowseItem) {
