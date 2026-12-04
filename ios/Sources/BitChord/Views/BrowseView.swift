@@ -693,37 +693,45 @@ private struct ArtistBackdrop: View {
     let wash: Color
 
     var body: some View {
-        ZStack {
-            wash.opacity(0.6)
-            photo()
-            if let canvas {
-                FadingCanvas(canvas: canvas)
-            } else {
-                // The picture loses its detail before its colour. Not under a
-                // clip: a still blurred over a moving foot would freeze it.
-                // Blurred once, small, by ImagePipeline: a live 48 pt blur
-                // was redrawn on every frame of the page's scroll.
-                photo(blur: 0.1)
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0.55),
-                        .init(color: .black, location: 0.85),
-                    ], startPoint: .top, endPoint: .bottom))
+        // Every layer held to the frame: a photo taller than it used to spill
+        // past the foot, its blurred copy showing under the wash as a hard
+        // line between the name and the buttons (IMG_0435).
+        Color.clear.overlay {
+            ZStack {
+                wash.opacity(0.6)
+                photo()
+                if let canvas {
+                    FadingCanvas(canvas: canvas)
+                } else {
+                    // The picture loses its detail before its colour. Not under a
+                    // clip: a still blurred over a moving foot would freeze it.
+                    // Blurred once, small, by ImagePipeline: a live 48 pt blur
+                    // was redrawn on every frame of the page's scroll.
+                    photo(blur: 0.1)
+                        .mask(LinearGradient(stops: [
+                            .init(color: .clear, location: 0.55),
+                            .init(color: .black, location: 0.85),
+                        ], startPoint: .top, endPoint: .bottom))
+                }
+                LinearGradient(stops: [
+                    .init(color: wash.opacity(0), location: 0.45),
+                    .init(color: wash.opacity(0.30), location: 0.65),
+                    .init(color: wash.opacity(0.72), location: 0.82),
+                    .init(color: wash.opacity(0.95), location: 0.94),
+                    .init(color: wash, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
             }
-            LinearGradient(stops: [
-                .init(color: wash.opacity(0), location: 0.45),
-                .init(color: wash.opacity(0.30), location: 0.65),
-                .init(color: wash.opacity(0.72), location: 0.82),
-                .init(color: wash.opacity(0.95), location: 0.94),
-                .init(color: wash, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
         }
         .clipped()
     }
 
     private func photo(blur: CGFloat = 0) -> some View {
-        CachedAsyncImage(url: url, blur: blur, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
-            if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+        Color.clear.overlay {
+            CachedAsyncImage(url: url, blur: blur, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+                if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+            }
         }
+        .clipped()
     }
 }
 

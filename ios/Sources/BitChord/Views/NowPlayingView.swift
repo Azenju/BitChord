@@ -224,17 +224,23 @@ struct NowPlayingView: View {
                         }
                         // The sleeve's whole height takes the swipe; a video keeps its own buttons.
                         .swipeArea(!videoMode, skipSwipe)
+                    // One column each: a Group hands its frame to every child,
+                    // which floated the title halfway down on its own (IMG_0434).
                     case .lyrics:
-                        compactTitle.padding(.horizontal, 24).padding(.top, 6)
-                        LyricsPanel(controls: LyricsControls(
-                            open: lyricsControlsOpen,
-                            reveal: { setLyricsControls(true) },
-                            hide: { setLyricsControls(false) }
-                        ))
-                        .padding(.horizontal, 24)
+                        VStack(spacing: 0) {
+                            compactTitle.padding(.horizontal, 24).padding(.top, 6)
+                            LyricsPanel(controls: LyricsControls(
+                                open: lyricsControlsOpen,
+                                reveal: { setLyricsControls(true) },
+                                hide: { setLyricsControls(false) }
+                            ))
+                            .padding(.horizontal, 24)
+                        }
                     case .queue:
-                        compactTitle.padding(.horizontal, 24).padding(.top, 6)
-                        QueuePanel()
+                        VStack(spacing: 0) {
+                            compactTitle.padding(.horizontal, 24).padding(.top, 6)
+                            QueuePanel()
+                        }
                     }
                 }
                 .frame(maxHeight: .infinity)
