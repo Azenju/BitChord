@@ -10,6 +10,8 @@ import SwiftUI
 struct NowPlayingView: View {
     @ObservedObject private var account = AccountStore.shared
     @State private var titleCrawls = false
+    /// Where the title row ends on the page: the edge-to-edge sleeve runs down to it.
+    @State private var titleBottom: CGFloat = 0
     @AppStorage(AppPrefs.hideSongStatus) private var hideSongStatus = false
     @AppStorage(AppPrefs.hideVolumeBar) private var hideVolumeBar = false
     @AppStorage(AppPrefs.showTotalDuration) private var showTotalDuration = false
@@ -127,6 +129,9 @@ struct NowPlayingView: View {
         // The page runs under the status bar now (PlayerCover): what is not
         // edge to edge starts below it.
         let top = geo.safeAreaInsets.top
+        // Edge to edge, the sleeve reaches down to the title (IMG_0438): taller
+        // than it is wide, it is cropped at the sides and fades out on the title.
+        let heroHeight = max(width, titleBottom + top)
         ZStack(alignment: .top) {
             PlayerBackdrop(image: player.artworkImage, palette: palette, theme: playerTheme, still: reduceAnimation)
 
@@ -137,7 +142,8 @@ struct NowPlayingView: View {
                 Group {
                     if fullBleed {
                         HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
-                            .frame(width: width, height: width)
+                            .frame(width: width, height: heroHeight)
+                            .animation(.easeInOut(duration: 0.3), value: heroHeight)
                     } else {
                         // "Pochette plein écran" off: the sleeve as a square, inset.
                         HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage, fades: false)
@@ -252,7 +258,10 @@ struct NowPlayingView: View {
             }
             .padding(.bottom, max(geo.safeAreaInsets.bottom, 12))
         }
+        .coordinateSpace(name: Self.portraitSpace)
     }
+
+    private static let portraitSpace = "nowPlaying.portrait"
 
     // MARK: Landscape
 
@@ -528,7 +537,11 @@ struct NowPlayingView: View {
     private var controls: some View {
         VStack(spacing: 0) {
             if panel == .artwork {
-                titleRow.padding(.bottom, 10)
+                titleRow
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.portraitSpace)).maxY } action: {
+                        if abs(titleBottom - $0) > 1 { titleBottom = $0 }
+                    }
+                    .padding(.bottom, 10)
                 lyricPreview.padding(.bottom, 8)
             }
             Scrubber(duration: player.duration, label: qualityLabel,
