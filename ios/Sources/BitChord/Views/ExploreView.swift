@@ -132,7 +132,7 @@ struct MoodGenreSleeve: View {
                 ZStack {
                     Color(hex: tone.placeholder)
                     if let url = mood.thumbnailURL {
-                        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+                        CachedAsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
                             if case .success(let image) = phase {
                                 image.resizable().scaledToFill()
                                     .frame(width: artWidth, height: geometry.size.height)

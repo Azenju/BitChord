@@ -45,6 +45,8 @@ struct NowPlayingView: View {
     @EnvironmentObject private var player: PlayerModel
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
+    /// Written while the page is pulled down, never watched here (PlayerCover moves it).
+    private let pull = PlayerPull.shared
     @State private var panel: Panel = .artwork
     @State private var palette = ArtPalette.fallback
     @ObservedObject private var navigator = Navigator.shared
@@ -122,6 +124,9 @@ struct NowPlayingView: View {
 
     @ViewBuilder private func portrait(_ geo: GeometryProxy) -> some View {
         let width = geo.size.width
+        // The page runs under the status bar now (PlayerCover): what is not
+        // edge to edge starts below it.
+        let top = geo.safeAreaInsets.top
         ZStack(alignment: .top) {
             PlayerBackdrop(image: player.artworkImage, palette: palette, theme: playerTheme, still: reduceAnimation)
 
@@ -142,8 +147,8 @@ struct NowPlayingView: View {
                             .scaleEffect(sleeveScale)
                             .animation(Self.sleeveSpring, value: player.isPlaying)
                             .offset(x: swipe * Self.swipeFollow)
-                            .padding(.top, 40)
-                            .frame(width: width, height: width, alignment: .top)
+                            .padding(.top, 40 + top)
+                            .frame(width: width, height: width + top, alignment: .top)
                     }
                 }
                 .opacity(clipShown || videoMode ? 0 : 1)
@@ -172,8 +177,8 @@ struct NowPlayingView: View {
                         videoFullscreen = true
                     }
                     .padding(.horizontal, squareVideo ? 48 : 24)
-                    .padding(.top, 40)
-                    .frame(width: width, height: width)
+                    .padding(.top, 40 + top)
+                    .frame(width: width, height: width + top)
                 }
             }
             .opacity(panel == .artwork ? 1 : 0)
@@ -308,6 +313,7 @@ struct NowPlayingView: View {
             .frame(height: Self.handleStrip)
             .contentShape(Rectangle())
             .onTapGesture { dismiss() }
+            .gesture(pullDown)
     }
 
     /// The sleeve as a square, or the music video in its place.
@@ -343,12 +349,16 @@ struct NowPlayingView: View {
     private static let sleeveSpring = Animation.spring(response: 0.44, dampingFraction: 0.75)
 
     /// Sideways over the sleeve: left for the next song, right for the one before.
+    /// Downwards it pulls the page to close it instead (PlayerCover).
     private var skipSwipe: some Gesture {
-        DragGesture(minimumDistance: 20)
+        // Global: the page moves under the finger while it is pulled.
+        DragGesture(minimumDistance: 20, coordinateSpace: .global)
             .updating($swipe) { drag, state, _ in
                 if abs(drag.translation.width) > abs(drag.translation.height) { state = drag.translation.width }
             }
+            .onChanged { pull.track($0) }
             .onEnded { drag in
+                if pull.release(drag, close: { dismiss() }) { return }
                 let total = drag.translation.width
                 guard abs(total) > abs(drag.translation.height) else { return }
                 if party.controlsLocked {
@@ -363,6 +373,14 @@ struct NowPlayingView: View {
                     player.previous()
                 }
             }
+    }
+
+    /// The page pulled down by its top (header, handle, the title over the
+    /// lyrics and the queue): let go far enough and it closes.
+    private var pullDown: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { pull.track($0) }
+            .onEnded { pull.release($0, close: { dismiss() }) }
     }
 
     /// The credits, the line being sung, the scrubber, the transport and the
@@ -380,7 +398,7 @@ struct NowPlayingView: View {
             }
             titleRow.padding(.bottom, 10)
             if !compact { lyricPreview.padding(.bottom, 8) }
-            Scrubber(position: player.position, duration: player.duration, label: qualityLabel,
+            Scrubber(duration: player.duration, label: qualityLabel,
                      showsTotal: showTotalDuration) { player.seek(to: $0) }
             transport.padding(.vertical, compact ? 0 : 6)
             if !hideVolumeBar && !compact {
@@ -496,6 +514,7 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { dismiss() }
+        .gesture(pullDown)
     }
 
     // MARK: Controls
@@ -506,7 +525,7 @@ struct NowPlayingView: View {
                 titleRow.padding(.bottom, 10)
                 lyricPreview.padding(.bottom, 8)
             }
-            Scrubber(position: player.position, duration: player.duration, label: qualityLabel,
+            Scrubber(duration: player.duration, label: qualityLabel,
                      showsTotal: showTotalDuration, onSeek: { player.seek(to: $0) },
                      onScrubbing: { scrubbing = $0 })
             transport.padding(.vertical, 8)
@@ -604,6 +623,8 @@ struct NowPlayingView: View {
             }
         }
         .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .gesture(pullDown)
     }
 
     /// "Lossless" on Android; here the codec and the source actually playing.
@@ -954,12 +975,41 @@ private struct HeroArtwork: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             }
-            AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+            CachedAsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
                 if case .success(let hd) = phase { hd.resizable().scaledToFill() } else { Color.clear }
             }
         }
         .clipped()
         .mask(BottomFadeMask(fraction: fades ? NowPlayingView.heroFade : 0))
+    }
+}
+
+/// The blurred sleeve, half again the screen's size, turning once in two
+/// minutes and swaying sideways (PlayerMeshBackdrop's motion), both run as
+/// repeating animations so no frame is built on the main thread.
+private struct DriftingArt: View {
+    let image: UIImage
+    var still = false
+    @State private var moving = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = max(geo.size.width, geo.size.height) * 1.5
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: side, height: side)
+                .rotationEffect(.degrees(moving ? 360 : 0))
+                .animation(moving ? .linear(duration: 120).repeatForever(autoreverses: false) : .easeOut(duration: 0.6),
+                           value: moving)
+                .offset(x: moving ? 30 : 0)
+                .animation(moving ? .easeInOut(duration: 9 * .pi).repeatForever(autoreverses: true) : .easeOut(duration: 0.6),
+                           value: moving)
+                .position(x: geo.size.width / 2, y: geo.size.height * 0.62)
+                .opacity(0.75)
+        }
+        .onAppear { moving = !still }
+        .onChange(of: still) { _, now in moving = !now }
     }
 }
 
@@ -973,45 +1023,41 @@ private struct PlayerBackdrop: View {
     var theme = "default"
     /// "Réduire les animations": the backdrop holds still.
     var still = false
-    @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
-
-    private var frameInterval: Double? { highPerformance ? nil : 1.0 / 20 }
+    /// The sleeve blurred once, small (ImagePipeline): stretched and turned by
+    /// the render server, it reads as the live 60–80 pt blur it replaces and
+    /// costs the main thread nothing, at the screen's full rate.
+    @State private var soft: UIImage?
 
     var body: some View {
         ZStack {
             palette.base
-            if theme == "simple", let image {
-                GeometryReader { geo in
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .blur(radius: 60)
-                        .clipped()
-                        .opacity(0.8)
-                }
+            if theme == "simple", let soft {
+                Image(uiImage: soft)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .opacity(0.8)
+                    .transition(.opacity)
             } else if theme == "legacy" {
                 MeshGradientBackground(palette: legacyPalette, continuous: true, paused: still)
-            } else if let image {
-                TimelineView(.animation(minimumInterval: frameInterval, paused: still)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate
-                    GeometryReader { geo in
-                        let side = max(geo.size.width, geo.size.height) * 1.5
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: side, height: side)
-                            .rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 120) * 3))
-                            .blur(radius: 80)
-                            .position(x: geo.size.width / 2 + 30 * sin(t / 9), y: geo.size.height * 0.62)
-                            .opacity(0.75)
-                    }
-                }
+            } else if let soft {
+                DriftingArt(image: soft, still: still)
+                    .transition(.opacity)
             }
             LinearGradient(colors: [.black.opacity(0.0), palette.base.opacity(0.35), .black.opacity(0.45)],
                            startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
+        .task(id: image.map { ObjectIdentifier($0) }) {
+            guard let image else {
+                soft = nil
+                return
+            }
+            let blurred = await ImagePipeline.shared.blurredCopy(of: image)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { soft = blurred }
+        }
     }
 
     private var legacyPalette: MeshPalette {
@@ -1050,7 +1096,9 @@ private struct SystemVolumeView: UIViewRepresentable {
 /// The thin progress bar (ThinSlider.kt): grows while held, times under it,
 /// and the playing quality between them.
 struct Scrubber: View {
-    let position: Double
+    /// The playhead, watched here so only the bar redraws as it moves.
+    @ObservedObject private var progress = PlaybackProgress.shared
+    private var position: Double { progress.position }
     let duration: Double
     var label: String? = nil
     /// The track's whole length at the end rather than the time left.
@@ -1468,6 +1516,7 @@ private struct AirPlayButton: UIViewRepresentable {
 private struct BestPartPill: View {
     let song: Song
     @EnvironmentObject private var player: PlayerModel
+    @ObservedObject private var progress = PlaybackProgress.shared
     @AppStorage(AppPrefs.showBestPart) private var enabled = true
     @State private var startMs: Int?
     /// Having been heard is what puts the button away, for this track.
@@ -1510,7 +1559,7 @@ private struct BestPartPill: View {
             startMs = nil
             heard = false
         }
-        .onChange(of: player.position) {
+        .onChange(of: progress.position) {
             // Only a playhead inside the best part counts as hearing it.
             guard let startMs else { return }
             let ms = player.position * 1000

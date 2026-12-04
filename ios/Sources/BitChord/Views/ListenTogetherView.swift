@@ -448,7 +448,7 @@ private struct PartyFace: View {
         ZStack {
             Circle().fill(Theme.surface)
             if let url, let parsed = URL(string: url) {
-                AsyncImage(url: parsed) { image in
+                CachedAsyncImage(url: parsed) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     initial
@@ -532,7 +532,7 @@ private struct GlowingAvatar: View {
             ZStack {
                 Circle().fill(Theme.surfaceVariant)
                 if let url {
-                    AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                    CachedAsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
                 } else {
                     Image(systemName: "person.fill")
                         .font(.system(size: size * 0.42))

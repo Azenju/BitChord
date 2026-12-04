@@ -86,11 +86,11 @@ private struct StationTile: View {
     var body: some View {
         ZStack {
             Theme.surfaceVariant
-            AsyncImage(url: item.thumbnailURL) { phase in
+            // Blurred once by ImagePipeline, not live on every scrolled frame.
+            CachedAsyncImage(url: item.thumbnailURL, blur: 0.09) { phase in
                 if case .success(let image) = phase {
                     image.resizable().scaledToFill()
                         .scaleEffect(1.5)
-                        .blur(radius: 24)
                 } else { Color.clear }
             }
             Color.black.opacity(0.18)

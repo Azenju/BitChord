@@ -246,7 +246,7 @@ struct AccountBadge: View {
 
     var body: some View {
         if let url = account.session?.photoURL {
-            AsyncImage(url: url) { image in
+            CachedAsyncImage(url: url) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Image(systemName: "person.crop.circle.fill").resizable()

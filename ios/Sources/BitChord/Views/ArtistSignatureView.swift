@@ -15,7 +15,7 @@ struct SignatureImage: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         } else {
-            AsyncImage(url: signature.imageURL, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+            CachedAsyncImage(url: signature.imageURL, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
                 if case .success(let image) = phase {
                     Color.white
                         .mask {

@@ -94,6 +94,8 @@ struct LyricsPanel: View {
     var stage: LyricsStage? = nil
     var controls: LyricsControls? = nil
     @EnvironmentObject private var player: PlayerModel
+    /// The playhead moves the sung line; the model itself no longer ticks.
+    @ObservedObject private var progress = PlaybackProgress.shared
     @ObservedObject private var settings = LyricsSettings.shared
     /// While the listener scrolls, the panel stops following the song.
     @State private var browsingUntil = Date.distantPast

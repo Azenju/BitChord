@@ -8,7 +8,7 @@ struct Artwork: View {
     var body: some View {
         Theme.placeholder
             .overlay {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+                CachedAsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
                     } else {

@@ -328,9 +328,11 @@ private struct PickCaption: View {
 /// An image that fills its frame, cropped, with nothing drawn until it loads.
 private struct RemoteImage: View {
     let url: URL?
+    /// Blurred once by ImagePipeline (sigma as a fraction of the picture).
+    var blur: CGFloat = 0
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+        CachedAsyncImage(url: url, blur: blur, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
             if case .success(let image) = phase {
                 image.resizable().scaledToFill()
             } else {
@@ -367,9 +369,8 @@ private struct ReleaseArt: View {
             let w = geo.size.width, h = geo.size.height
             ZStack(alignment: .top) {
                 Color.black
-                RemoteImage(url: croppedAt(url, 160))
+                RemoteImage(url: croppedAt(url, 160), blur: 0.1)
                     .frame(width: w, height: h * 0.42)
-                    .blur(radius: 18, opaque: true)
                     .clipped()
                     .frame(maxHeight: .infinity, alignment: .bottom)
                 LinearGradient(stops: [

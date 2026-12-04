@@ -290,7 +290,7 @@ struct BrowseView: View {
     private func framedSleeve(_ page: BrowsePage, side sleeve: CGFloat) -> some View {
         ZStack {
             palette.base.opacity(0.6)
-            AsyncImage(url: page.thumbnailURL.map(largeArtwork), transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+            CachedAsyncImage(url: page.thumbnailURL.map(largeArtwork), transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
                 if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
             }
             if let canvas, isAlbum {
@@ -651,7 +651,7 @@ struct FadingHero: View {
             .aspectRatio(aspect, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+                CachedAsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
                     } else {
@@ -695,14 +695,15 @@ private struct ArtistBackdrop: View {
     var body: some View {
         ZStack {
             wash.opacity(0.6)
-            photo
+            photo()
             if let canvas {
                 FadingCanvas(canvas: canvas)
             } else {
                 // The picture loses its detail before its colour. Not under a
                 // clip: a still blurred over a moving foot would freeze it.
-                photo
-                    .blur(radius: 48, opaque: true)
+                // Blurred once, small, by ImagePipeline: a live 48 pt blur
+                // was redrawn on every frame of the page's scroll.
+                photo(blur: 0.1)
                     .mask(LinearGradient(stops: [
                         .init(color: .clear, location: 0.55),
                         .init(color: .black, location: 0.85),
@@ -719,8 +720,8 @@ private struct ArtistBackdrop: View {
         .clipped()
     }
 
-    private var photo: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+    private func photo(blur: CGFloat = 0) -> some View {
+        CachedAsyncImage(url: url, blur: blur, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
             if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
         }
     }
@@ -757,7 +758,7 @@ private struct ArtistTitle: View {
         } else if let logo {
             let ratio = CGFloat(min(max(aspect, 0.4), 6))
             let height = min(width * 0.82 / ratio, artHeight * 0.30)
-            AsyncImage(url: logo, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+            CachedAsyncImage(url: logo, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
                 if case .success(let image) = phase {
                     image.resizable().scaledToFit()
                         .frame(width: height * ratio, height: height)

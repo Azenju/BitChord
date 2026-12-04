@@ -600,30 +600,30 @@ enum ShelfText {
 // MARK: - Skeletons
 
 /// A grey block with a light band sweeping across it every 1.4 s (ShimmerBox).
+/// One repeating animation run by the render server: no body is rebuilt per
+/// frame, so a page full of skeletons costs nothing on the main thread.
 struct ShimmerBox: View {
     var cornerRadius: CGFloat = 6
+    @State private var sweeping = false
 
     var body: some View {
-        TimelineView(.animation) { context in
-            let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-            GeometryReader { geometry in
-                let width = max(geometry.size.width, 1)
-                let band = width * 0.5
-                let start = -band + t * (width + band * 2)
-                LinearGradient(
-                    stops: [
-                        .init(color: Theme.surfaceVariant, location: 0),
-                        .init(color: Theme.surfaceVariant, location: max(0, start / width)),
-                        .init(color: Theme.onSurfaceVariant.opacity(0.16), location: min(max((start + band / 2) / width, 0), 1)),
-                        .init(color: Theme.surfaceVariant, location: min(max((start + band) / width, 0), 1)),
-                        .init(color: Theme.surfaceVariant, location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
-                .background(Theme.surfaceVariant)
+        Theme.surfaceVariant
+            .overlay {
+                GeometryReader { geometry in
+                    let width = max(geometry.size.width, 1)
+                    let band = width * 0.5
+                    LinearGradient(
+                        colors: [Theme.onSurfaceVariant.opacity(0), Theme.onSurfaceVariant.opacity(0.16),
+                                 Theme.onSurfaceVariant.opacity(0)],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(width: band)
+                    .offset(x: sweeping ? width + band : -band)
+                    .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: sweeping)
+                }
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onAppear { sweeping = true }
     }
 }
 

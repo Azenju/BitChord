@@ -43,11 +43,11 @@ struct RootView: View {
             .task { _ = ListenTogether.shared }
             // "Masquer la barre d'état dans le lecteur": while the player is up.
             .statusBarHidden(player.showNowPlaying && hideStatusBarInPlayer)
-            .sheet(isPresented: $player.showNowPlaying) {
-                NowPlayingView()
+            // The whole screen, not a card under a strip of the page (PlayerCover).
+            .fullScreenCover(isPresented: $player.showNowPlaying) {
+                PlayerCover()
                     .statusBarHidden(hideStatusBarInPlayer)
-                    .presentationDragIndicator(.hidden)
-                    .presentationCornerRadius(32)
+                    .preferredColorScheme(.dark)
             }
             // The welcome pages, once (OnboardingScreen).
             .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {

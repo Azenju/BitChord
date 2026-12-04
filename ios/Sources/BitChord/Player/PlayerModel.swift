@@ -18,7 +18,13 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var index = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
-    @Published private(set) var position: Double = 0
+    /// Where the song is, in seconds. It moves four times a second, so it
+    /// publishes on `PlaybackProgress` rather than on the model: every row
+    /// and page watching the model would otherwise redraw with it.
+    var position: Double {
+        get { PlaybackProgress.shared.position }
+        set { PlaybackProgress.shared.position = newValue }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var lyrics: [LyricLine] = []
     @Published private(set) var lyricsState: LyricsState = .idle
@@ -969,8 +975,8 @@ final class PlayerModel: ObservableObject {
         artworkTask?.cancel()
         guard let url = song.thumbnailURL else { return }
         artworkTask = Task { [weak self] in
-            guard let result = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: result.0),
+            // Decoded off the main thread and shared with the views' own copy.
+            guard let image = await ImagePipeline.shared.image(for: url),
                   let self, self.current?.videoId == song.videoId else { return }
             self.artworkImage = image
             self.updateNowPlayingInfo()
@@ -1235,4 +1241,14 @@ final class PlayerModel: ObservableObject {
             return .success
         }
     }
+}
+
+/// The playhead alone, for the few views that draw it: the scrubber, the
+/// lyrics, the best-part pill. Kept off `PlayerModel` so the rest of the app
+/// doesn't redraw on every tick.
+@MainActor
+final class PlaybackProgress: ObservableObject {
+    static let shared = PlaybackProgress()
+    @Published var position: Double = 0
+    private init() {}
 }

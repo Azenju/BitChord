@@ -177,14 +177,9 @@ struct ArtPalette: Equatable {
 
     static let fallback = ArtPalette(base: Color(white: 0.11), accent: Color(white: 0.75))
 
-    private static let cache = NSCache<NSURL, UIImage>()
-
     static func image(for url: URL?) async -> UIImage? {
         guard let url else { return nil }
-        if let hit = cache.object(forKey: url as NSURL) { return hit }
-        guard let result = try? await URLSession.shared.data(from: url), let image = UIImage(data: result.0) else { return nil }
-        cache.setObject(image, forKey: url as NSURL)
-        return image
+        return await ImagePipeline.shared.image(for: url)
     }
 
     static func load(_ url: URL?) async -> ArtPalette {
