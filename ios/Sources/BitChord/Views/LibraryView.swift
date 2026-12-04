@@ -1,60 +1,75 @@
 import SwiftUI
 
-/// The library (LibraryScreen.kt): a plain list of folders with accent icons
-/// and chevrons, then the account's playlists and what was played recently.
+/// The library (LibraryScreen.kt): the folders as a plain list, then the
+/// account's saved collections as shelves of cards, each stopped at five
+/// with Tout afficher beside its title. Playlists always come first, with the
+/// card that makes a new one, even on a fresh account that has none.
 struct LibraryView: View {
     @EnvironmentObject private var player: PlayerModel
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var account: AccountStore
     @State private var showLogin = false
-    @State private var playlists: [ShelfItem] = []
+    @State private var shelves: [HomeShelf] = []
+    @State private var state: LoadState = .idle
+    @State private var naming = false
+    @State private var newName = ""
+
+    private enum LoadState { case idle, loading, failed, loaded }
+
+    /// The library feeds, in the Android app's order (LIBRARY_FEEDS).
+    static let feeds: [(title: String, browseId: String)] = [
+        ("Playlists", "FEmusic_liked_playlists"),
+        ("Albums", "FEmusic_liked_albums"),
+        ("Artistes", "FEmusic_library_corpus_track_artists"),
+        ("Abonnements", "FEmusic_library_corpus_artists"),
+        ("Podcasts", "FEmusic_library_non_music_audio_list"),
+    ]
+    private static let rowMax = 5
 
     private struct LibraryLink: Identifiable {
         let id: String
         let title: String
         let icon: String
-        var route: BrowseRoute? = nil
-        var songs: [Song]? = nil
+        let songs: [Song]
     }
 
+    /// The phone's own folders: what was starred and played on it, whatever the account.
     private var links: [LibraryLink] {
-        var links: [LibraryLink] = []
-        if account.isSignedIn {
-            links += InnerTube.libraryRoutes.map { LibraryLink(id: $0.id, title: $0.route.title, icon: $0.icon, route: $0.route) }
-        }
-        links.append(LibraryLink(id: "local-liked", title: "Favoris sur ce téléphone", icon: "star.fill", songs: library.liked))
-        links.append(LibraryLink(id: "local-history", title: "Écoutés sur ce téléphone", icon: "clock.fill", songs: library.history))
-        return links
+        [
+            LibraryLink(id: "local-liked", title: "Favoris sur ce téléphone", icon: "star.fill", songs: library.liked),
+            LibraryLink(id: "local-history", title: "Écoutés sur ce téléphone", icon: "clock.fill", songs: library.history),
+        ]
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if !account.isSignedIn {
-                    SignInBanner { showLogin = true }.padding(.vertical, 8)
-                }
                 linkList
-                if !playlists.isEmpty {
-                    ShelfSection(shelf: HomeShelf(title: "Playlists", strapline: nil, items: playlists, isList: false))
-                }
-                if !library.history.isEmpty {
-                    SectionHeader(title: "Écoutés récemment")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14, alignment: .top)], spacing: 22) {
-                        ForEach(Array(library.history.prefix(12).enumerated()), id: \.offset) { _, song in
-                            Button { player.startRadio(from: song) } label: {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Artwork(url: song.thumbnailURL, cornerRadius: 12)
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .padding(.bottom, 10)
-                                    Text(song.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                                    Text(song.artist).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { SongMenuItems(song: song) }
+                if !account.isSignedIn {
+                    playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
+                    MessageState(
+                        message: "Connectez-vous à votre compte Google pour voir vos chansons aimées, vos playlists et votre historique YouTube Music.",
+                        actionLabel: "Se connecter"
+                    ) { showLogin = true }
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.vertical, 24)
+                } else {
+                    switch state {
+                    case .idle, .loading where shelves.isEmpty:
+                        ForEach(0..<3, id: \.self) { ShelfSkeleton(index: $0) }
+                    case .failed where shelves.isEmpty:
+                        MessageState(message: "Impossible de charger la bibliothèque", actionLabel: "Réessayer") {
+                            Task { await load() }
+                        }
+                        .padding(.vertical, 24)
+                    default:
+                        if !shelves.contains(where: { $0.title == "Playlists" }) {
+                            playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
+                        }
+                        ForEach(shelves) { shelf in
+                            if shelf.title == "Playlists" { playlistShelf(shelf) } else { gridShelf(shelf) }
                         }
                     }
-                    .padding(.horizontal, Theme.gutter)
                 }
             }
             .padding(.bottom, 16)
@@ -67,25 +82,98 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showLogin) { LoginView().environmentObject(account) }
-        .task(id: account.generation) { await loadPlaylists() }
-        .refreshable { await loadPlaylists() }
+        .alert("Nouvelle playlist", isPresented: $naming) {
+            TextField("Nom", text: $newName)
+            Button("Créer") { createPlaylist() }
+            Button("Annuler", role: .cancel) {}
+        }
+        .task(id: account.generation) { await load() }
+        .refreshable { await load() }
         .browseDestinations()
         .miniPlayerInset()
     }
 
+    // MARK: Shelves
+
+    /// A shelf's preview row: five cards at most, the rest behind Tout afficher.
+    private func gridShelf(_ shelf: HomeShelf, leading: AnyView? = nil, trailing: AnyView? = nil) -> some View {
+        let extra = (leading == nil ? 0 : 1) + (trailing == nil ? 0 : 1)
+        let visible = Array(shelf.items.prefix(max(Self.rowMax - extra, 0)))
+        let feed = Self.feeds.first { $0.title == shelf.title }
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(
+                title: shelf.title,
+                subtitle: shelf.strapline,
+                showAll: shelf.items.count + extra > Self.rowMax && feed != nil
+                    ? { Navigator.shared.open(BrowseRoute(browseId: feed!.browseId, title: shelf.title)) }
+                    : nil
+            )
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: Theme.libraryGridSpacing) {
+                    if let leading { leading }
+                    ForEach(visible) { item in
+                        ShelfItemButton(item: item) { ShelfCard(item: item) }
+                    }
+                    if let trailing { trailing }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, Theme.gutter, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+        }
+        .padding(.bottom, 26)
+    }
+
+    /// The one shelf that can be written to: led by the card that makes a
+    /// playlist while there are none, closed by it once there are.
+    private func playlistShelf(_ shelf: HomeShelf) -> some View {
+        let card = AnyView(NewPlaylistCard {
+            if account.isSignedIn { newName = ""; naming = true } else { showLogin = true }
+        })
+        return gridShelf(shelf, leading: shelf.items.isEmpty ? card : nil, trailing: shelf.items.isEmpty ? nil : card)
+    }
+
+    private func load() async {
+        guard account.isSignedIn else { shelves = []; state = .idle; return }
+        state = .loading
+        // In parallel; a feed that fails or is empty is dropped, not the page.
+        let loaded = await withTaskGroup(of: (Int, HomeShelf?).self) { group in
+            for (index, feed) in Self.feeds.enumerated() {
+                group.addTask {
+                    let page = try? await InnerTube.shared.page(BrowseRoute(browseId: feed.browseId, title: feed.title))
+                    let items = page?.shelves.flatMap(\.items) ?? []
+                    return (index, items.isEmpty ? nil : HomeShelf(title: feed.title, strapline: nil, items: items, isList: false))
+                }
+            }
+            var found: [(Int, HomeShelf)] = []
+            for await (index, shelf) in group { if let shelf { found.append((index, shelf)) } }
+            return found.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        shelves = loaded
+        state = loaded.isEmpty ? .failed : .loaded
+    }
+
+    private func createPlaylist() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        Navigator.shared.perform("Playlist créée") {
+            _ = try await InnerTube.shared.createPlaylist(title: name)
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            await load()
+        }
+    }
+
+    // MARK: Folders
+
     private var linkList: some View {
         VStack(spacing: 0) {
             ForEach(Array(links.enumerated()), id: \.element.id) { index, link in
-                Group {
-                    if let route = link.route {
-                        NavigationLink(value: route) { linkRow(link) }
-                    } else {
-                        NavigationLink { SongListView(title: link.title, songs: link.songs ?? []) } label: { linkRow(link) }
-                    }
-                }
-                .buttonStyle(.plain)
+                NavigationLink { SongListView(title: link.title, songs: link.songs) } label: { linkRow(link) }
+                    .buttonStyle(.plain)
                 if index < links.count - 1 {
-                    Divider().padding(.leading, Theme.gutter + 24 + 16)
+                    Divider().overlay(Theme.outline).padding(.leading, Theme.gutter + 24 + 16)
                 }
             }
         }
@@ -97,26 +185,49 @@ struct LibraryView: View {
         HStack(spacing: 16) {
             Image(systemName: link.icon)
                 .font(.system(size: 20))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.primary)
                 .frame(width: 24)
-            Text(link.title).font(.system(size: 17)).lineLimit(1)
+            Text(link.title).font(Typo.bodyLarge).lineLimit(1)
             Spacer(minLength: 8)
-            if let songs = link.songs, !songs.isEmpty {
-                Text("\(songs.count)").font(.system(size: 15)).foregroundStyle(.secondary)
-            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.onSurfaceVariant.opacity(0.6))
         }
         .frame(minHeight: 54)
         .padding(.horizontal, Theme.gutter)
         .contentShape(Rectangle())
     }
+}
 
-    private func loadPlaylists() async {
-        guard account.isSignedIn else { playlists = []; return }
-        let page = try? await InnerTube.shared.page(BrowseRoute(browseId: "FEmusic_liked_playlists", title: "Playlists"))
-        playlists = page?.shelves.flatMap(\.items) ?? []
+/// The card that makes a playlist (NewShelfCard).
+private struct NewPlaylistCard: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Theme.surfaceVariant)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        Image(systemName: "plus")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(Theme.primary)
+                    }
+                    .padding(.bottom, 10)
+                Text("Nouvelle playlist")
+                    .font(Typo.titleMedium)
+                    .foregroundStyle(Theme.onBackground)
+                    .lineLimit(1)
+                Text("Enregistrée sur YouTube Music")
+                    .font(Typo.bodyMedium)
+                    .foregroundStyle(Theme.onSurfaceVariant)
+                    .lineLimit(1)
+            }
+            .frame(width: Theme.shelfCardWidth)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
