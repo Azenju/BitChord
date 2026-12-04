@@ -797,5 +797,50 @@ check(contextProfile.snapshot().contextArtists["night|week|headphones#hated band
 contextProfile.reset()
 check(contextProfile.snapshot().isEmpty, "taste: the profile resets")
 
+// Lock screen motion artwork: an HLS clip into one file
+let hlsBase = URL(string: "https://example.com/clip/master.m3u8")!
+let hlsMaster = """
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=540x720,CODECS="avc1.640020"
+v540/prog.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1080x1440,CODECS="avc1.640028"
+v1080/prog.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=2048x2732
+v2048/prog.m3u8
+"""
+let hlsVariants = MotionClipFile.variants(hlsMaster, base: hlsBase) ?? []
+check(hlsVariants.count == 3 && hlsVariants[0].width == 540 && hlsVariants[1].url.absoluteString == "https://example.com/clip/v1080/prog.m3u8",
+      "motion clip: the master playlist's renditions")
+check(MotionClipFile.pick(hlsVariants)?.width == 1080, "motion clip: the widest rendition up to 1080")
+let hlsMediaBase = URL(string: "https://example.com/clip/v1080/prog.m3u8")!
+let hlsMedia = """
+#EXTM3U
+#EXT-X-MAP:URI="init.mp4"
+#EXTINF:4.0,
+seg0.m4s
+#EXTINF:4.0,
+seg1.m4s
+#EXT-X-ENDLIST
+"""
+let hlsPieces = MotionClipFile.pieces(hlsMedia, base: hlsMediaBase) ?? []
+check(hlsPieces.map { $0.url.lastPathComponent } == ["init.mp4", "seg0.m4s", "seg1.m4s"],
+      "motion clip: the init segment, then every fragment")
+let hlsRanged = """
+#EXTM3U
+#EXT-X-MAP:URI="clip.mp4",BYTERANGE="800@0"
+#EXT-X-BYTERANGE:1000@800
+clip.mp4
+#EXT-X-BYTERANGE:500
+clip.mp4
+"""
+let rangedPieces = MotionClipFile.pieces(hlsRanged, base: hlsMediaBase) ?? []
+check(rangedPieces.map(\.range) == [0...799, 800...1799, 1800...2299], "motion clip: byte ranges, carried on")
+check(MotionClipFile.pieces("#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n", base: hlsMediaBase) == nil,
+      "motion clip: MPEG-TS fragments are not a file")
+check(MotionClipFile.pieces("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:4,\na.m4s\n", base: hlsMediaBase) == nil,
+      "motion clip: an encrypted clip is left alone")
+check(MotionClipFile.attributeList(#"BANDWIDTH=1,CODECS="avc1,mp4a",RESOLUTION=2x3"#)["CODECS"] == "avc1,mp4a",
+      "motion clip: quoted attributes keep their commas")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

@@ -583,6 +583,7 @@ final class PlayerModel: ObservableObject {
         LibraryStore.shared.recordPlay(song)
         updateNowPlayingInfo()
         loadArtwork(for: song)
+        loadMotionArtwork(for: song)
         loadLyrics(for: song)
         resolveAndPlay(song)
         loadAutoplayForCurrentTrack()
@@ -1565,7 +1566,92 @@ final class PlayerModel: ObservableObject {
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if let album = song.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artworkImage { info[MPMediaItemPropertyArtwork] = Self.artwork(artworkImage) }
+        for (key, value) in motionInfo { info[key] = value }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: Lock screen motion artwork (iOS 26)
+
+    /// The track's animated artwork for the lock screen, by Now Playing key:
+    /// the square clip, and the 3:4 one that iOS shows over the whole screen.
+    private var motionInfo: [String: Any] = [:]
+    private var motionTask: Task<Void, Never>?
+
+    /// The clip the player shows, offered to the lock screen too. Nothing is
+    /// fetched here: iOS asks for the file only once the artwork is looked at.
+    private func loadMotionArtwork(for song: Song) {
+        motionTask?.cancel()
+        motionInfo = [:]
+        guard #available(iOS 26.0, *) else { return }
+        guard CanvasSettings.shared.allowedNow, !song.isVideo, !LocalLibrary.isLocal(song.videoId) else { return }
+        motionTask = Task { [weak self] in
+            guard let clip = await CanvasRepository.shared.canvas(for: song) else { return }
+            guard let self, !Task.isCancelled, self.current?.videoId == song.videoId else { return }
+            self.motionInfo = Self.motionEntries(clip)
+            if !self.motionInfo.isEmpty { self.updateNowPlayingInfo() }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    nonisolated private static func motionEntries(_ clip: CanvasArtwork) -> [String: Any] {
+        let supported = Set(MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys)
+        var out: [String: Any] = [:]
+        let square = clip.url != clip.portraitURL ? clip.url : nil
+        for (key, url, aspect) in [(MPNowPlayingInfoProperty1x1AnimatedArtwork, square, CGFloat(1)),
+                                   (MPNowPlayingInfoProperty3x4AnimatedArtwork, clip.portraitURL, CGFloat(3) / 4)] {
+            guard let url, supported.contains(key) else { continue }
+            out[key] = MPMediaItemAnimatedArtwork(
+                artworkID: url.absoluteString,
+                previewImageRequestHandler: { _ in await Self.motionPreview(url, aspect: aspect) },
+                videoAssetFileURLRequestHandler: { _ in await Self.motionFile(url, aspect: aspect) }
+            )
+        }
+        return out
+    }
+
+    /// The clip as a file, if it has the shape its key promises: otherwise
+    /// iOS would drop it anyway, and keep the still art.
+    nonisolated private static func motionFile(_ url: URL, aspect: CGFloat) async -> URL? {
+        guard let file = await MotionClipFile.localFile(for: url) else { return nil }
+        guard let shape = await videoAspect(file), abs(shape - aspect) < 0.03 else { return nil }
+        return file
+    }
+
+    nonisolated private static func videoAspect(_ file: URL) async -> CGFloat? {
+        let asset = AVURLAsset(url: file)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let loaded = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
+        let shown = loaded.0.applying(loaded.1)
+        let width = abs(shown.width), height = abs(shown.height)
+        return height > 0 ? width / height : nil
+    }
+
+    /// The first frame once the clip is here; until then the still art, cut to the clip's shape.
+    nonisolated private static func motionPreview(_ url: URL, aspect: CGFloat) async -> UIImage? {
+        if let folder = MotionClipFile.folder {
+            let file = folder.appendingPathComponent(MotionClipFile.fileName(url))
+            if FileManager.default.fileExists(atPath: file.path) {
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+                generator.appliesPreferredTrackTransform = true
+                if let frame = try? await generator.image(at: .zero).image { return UIImage(cgImage: frame) }
+            }
+        }
+        guard let still = await MainActor.run(body: { PlayerModel.shared.artworkImage }) else { return nil }
+        return cropped(still, to: aspect)
+    }
+
+    nonisolated private static func cropped(_ image: UIImage, to aspect: CGFloat) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
+        let width = CGFloat(cg.width), height = CGFloat(cg.height)
+        var rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if width / height > aspect {
+            rect.size.width = (height * aspect).rounded()
+            rect.origin.x = ((width - rect.width) / 2).rounded()
+        } else {
+            rect.size.height = (width / aspect).rounded()
+            rect.origin.y = ((height - rect.height) / 2).rounded()
+        }
+        return cg.cropping(to: rect).map { UIImage(cgImage: $0) }
     }
 
     /// Built outside the main actor: the system calls the closure on its own queue.
