@@ -210,3 +210,58 @@ struct MoodTone {
         return channel(16) | channel(8) | channel(0)
     }
 }
+
+/// A mood or genre opened from Explore (MoodGenrePlaylistsScreen): its name
+/// large, then the playlist shelves it holds.
+struct MoodGenrePlaylistsView: View {
+    static let browseId = "FEmusic_moods_and_genres_category"
+
+    let title: String
+    let params: String
+
+    @State private var shelves: [HomeShelf] = []
+    @State private var failure: String?
+    @State private var loading = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(Typo.displayLarge)
+                    .foregroundStyle(Theme.onBackground)
+                    .lineLimit(1)
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.vertical, 8)
+                if loading && shelves.isEmpty {
+                    FeedSkeleton()
+                } else if let failure, shelves.isEmpty {
+                    MessageState(message: failure, actionLabel: "Réessayer") { Task { await load() } }
+                } else {
+                    ForEach(shelves) { ShelfSection(shelf: $0) }
+                }
+            }
+        }
+        .background(Theme.background)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if shelves.isEmpty { await load() } }
+        .miniPlayerInset()
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            // The same answer the card's cover came from, so usually already in hand.
+            let fetched = try await InnerTube.shared.moodShelves(params)
+            if fetched.isEmpty {
+                failure = "Rien à explorer pour le moment"
+            } else {
+                shelves = fetched
+                failure = nil
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+}

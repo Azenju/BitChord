@@ -151,6 +151,12 @@ struct LoadingOverlay: View {
 extension View {
     /// Album, playlist, artist and mood pages, reachable from any tab.
     func browseDestinations() -> some View {
-        navigationDestination(for: BrowseRoute.self) { BrowseView(route: $0) }
+        navigationDestination(for: BrowseRoute.self) { route in
+            if route.browseId == MoodGenrePlaylistsView.browseId, let params = route.params {
+                MoodGenrePlaylistsView(title: route.title, params: params)
+            } else {
+                BrowseView(route: route)
+            }
+        }
     }
 }
