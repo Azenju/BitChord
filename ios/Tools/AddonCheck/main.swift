@@ -369,5 +369,16 @@ check(playlistMore?.songs.map(\.videoId) == ["a3"] && playlistMore?.continuation
 let albumLike = Parser.playlistShelf(json(#"{"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[\#(plRow("t1", "Piste"))]}}]}}}}}"#))
 check(albumLike == nil, "playlist: an album's track shelf is not a playlist")
 
+// Song info
+let watchHTML = #"<script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","viewCount":"2345678","shortDescription":"Provided to YouTube\nReleased on: 2020-05-17\nAuto-generated"}};var x = "}";</script><script>var ytInitialData = {"contents":{"videoPrimaryInfoRenderer":{"likeButtonViewModel":{"buttonViewModel":{"title":"12 k"}}},"x":{"title":"a } brace"}},"engagementPanels":[{"engagementPanelSectionListRenderer":{"targetId":"engagement-panel-comments-section","header":{"engagementPanelTitleHeaderRenderer":{"contextualInfo":{"runs":[{"text":"345"}]}}}}}],"music":{"videoDescriptionMusicSectionRenderer":{"rows":[{"infoRowRenderer":{"title":{"simpleText":"Composer"},"defaultMetadata":{"simpleText":"Ann Lee, Bob Ray"}}}]}}};</script>"#
+let info = SongInfoRepository.parse(watchHTML, videoId: "abcdefghijk")
+check(info?.views == "2\(Locale.current.decimalSeparator ?? ".")3M" && info?.likes == "12 k" && info?.comments == "345" && info?.releaseDate != nil
+      && info?.credits.first?.names == ["Ann Lee", "Bob Ray"] && info?.failed == false,
+      "song info: counts, date and credits off the watch page: \(String(describing: info))")
+check(SongInfoRepository.parse(watchHTML, videoId: "zzzzzzzzzzz") == nil, "song info: another video's page is refused")
+check(SongInfoRepository.compactCount(950) == "950" && SongInfoRepository.compactCount(100_000) == "100K", "song info: compact counts")
+let creditsPage = SongInfoRepository.parseCreditsPage(json(#"{"x":[{"dismissableDialogContentSectionRenderer":{"title":{"runs":[{"text":"Interprètes"}]},"subtitle":{"runs":[{"text":"Daft Punk"}]}}},{"dismissableDialogContentSectionRenderer":{"title":{"runs":[{"text":"Auteurs"}]},"subtitle":{"runs":[{"text":"Thomas Bangalter\nGuy-Manuel de Homem-Christo"}]}}}]}"#))
+check(creditsPage.map(\.role) == ["Interprètes", "Auteurs"] && creditsPage.last?.names.count == 2, "song info: the credits page")
+
 print(failed == 0 ? "All checks passed." : "\(failed) check(s) failed.")
 exit(failed == 0 ? 0 : 1)

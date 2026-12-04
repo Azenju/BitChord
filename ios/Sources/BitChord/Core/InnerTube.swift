@@ -315,6 +315,13 @@ final class InnerTube: @unchecked Sendable {
                                  suggested: [], continuation: nil)
     }
 
+    /// Who wrote, produced and performed a track, off YouTube Music's credits
+    /// page (MPTC + video id); empty when it has none or cannot be read.
+    func songCredits(videoId: String) async -> [SongCredit] {
+        guard let json = try? await browse("MPTC" + videoId) else { return [] }
+        return SongInfoRepository.parseCreditsPage(json)
+    }
+
     func page(_ route: BrowseRoute) async throws -> BrowsePage {
         Parser.page(try await browse(route.browseId, params: route.params), fallbackTitle: route.title)
     }

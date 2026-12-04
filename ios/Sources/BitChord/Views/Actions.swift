@@ -14,8 +14,15 @@ final class Navigator: ObservableObject {
         let fromPlayer: Bool
     }
 
+    struct SongInfoTarget: Identifiable {
+        let id = UUID()
+        let song: Song
+        let fromPlayer: Bool
+    }
+
     @Published var request: BrowseRoute?
     @Published var playlistTarget: PlaylistTarget?
+    @Published var songInfo: SongInfoTarget?
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
 

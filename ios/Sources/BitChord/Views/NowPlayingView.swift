@@ -103,6 +103,10 @@ struct NowPlayingView: View {
             get: { navigator.playlistTarget.flatMap { $0.fromPlayer ? $0 : nil } },
             set: { navigator.playlistTarget = $0 }
         )) { PlaylistPickerSheet(target: $0).environment(\.colorScheme, .dark) }
+        .sheet(item: Binding(
+            get: { navigator.songInfo.flatMap { $0.fromPlayer ? $0 : nil } },
+            set: { navigator.songInfo = $0 }
+        )) { SongInfoSheet(song: $0.song).environment(\.colorScheme, .dark) }
         .task(id: player.current?.videoId) {
             if let image = player.artworkImage { palette = ArtPalette.from(image) }
         }
@@ -688,7 +692,7 @@ private struct QueuePanel: View {
                 .listRowSeparator(.hidden)
                 .contentShape(Rectangle())
                 .onTapGesture { player.jump(to: entry.offset) }
-                .contextMenu { SongMenuItems(song: entry.element) }
+                .contextMenu { SongMenuItems(song: entry.element, fromQueue: true) }
                 // One way out of the queue, the other into the listener's own (QueueSwipeRow).
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) { withAnimation { player.removeFromQueue(at: entry.offset) } } label: {

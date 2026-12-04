@@ -40,63 +40,168 @@ struct SongMenuItems: View {
     /// Set on a row of the account's own playlist, to offer removing it.
     var playlistId: String? = nil
     var onRemoved: (() -> Void)? = nil
+    /// Queue rows already belong to the queue: no insertion actions.
+    var fromQueue = false
     @EnvironmentObject private var player: PlayerModel
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountStore.shared
     @Environment(\.inPlayer) private var inPlayer
 
+    /// The track menu (SongActionsMenu.kt), in its order: the rating and
+    /// Share as tiles, then playlists, then where the track goes next, then
+    /// where it leads.
     var body: some View {
-        Section {
-            Button { player.playNext(song); Navigator.shared.show("Lira ensuite") } label: {
-                Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            Button { player.addToQueue(song); Navigator.shared.show("Ajouté à la file") } label: {
-                Label("Ajouter à la file", systemImage: "text.line.last.and.arrowtriangle.forward")
-            }
-            Button { player.startRadio(from: song) } label: { Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right") }
-        }
-        Section {
+        ControlGroup {
+            let liked = library.isLiked(song)
             Button { library.toggleLike(song) } label: {
-                library.isLiked(song)
-                    ? Label("Retirer des favoris", systemImage: "star.slash")
-                    : Label("Ajouter aux favoris", systemImage: "star")
+                Label("J'aime", systemImage: liked ? "star.fill" : "star")
             }
             if account.isSignedIn {
                 Button {
+                    Navigator.shared.perform("Noté « Je n'aime pas »") {
+                        try await InnerTube.shared.rate(videoId: song.videoId, .dislike)
+                    }
+                    if player.current?.videoId == song.videoId { player.next() }
+                } label: { Label("Je n'aime pas", systemImage: "heart.slash") }
+            }
+            if let url = URL(string: "https://music.youtube.com/watch?v=\(song.videoId)") {
+                ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
+            }
+        }
+        .controlGroupStyle(.compactMenu)
+        if account.isSignedIn {
+            Section {
+                Button {
                     Navigator.shared.playlistTarget = .init(songs: [song], fromPlayer: inPlayer)
-                } label: { Label("Ajouter à une playlist…", systemImage: "text.badge.plus") }
+                } label: { Label("Ajouter à la playlist", systemImage: "text.badge.plus") }
                 if let playlistId, song.setVideoId != nil {
                     Button(role: .destructive) {
                         Navigator.shared.perform("Retiré de la playlist") {
                             try await InnerTube.shared.removeFromPlaylist(playlistId, song: song)
                             await MainActor.run { onRemoved?() }
                         }
-                    } label: { Label("Retirer de cette playlist", systemImage: "minus.circle") }
+                    } label: { Label("Retirer de cette playlist", systemImage: "text.badge.minus") }
                 }
             }
         }
         Section {
-            if let artistId = song.artistId {
-                Button {
-                    Navigator.shared.open(BrowseRoute(browseId: artistId, title: song.artist))
-                } label: { Label("Aller à l'artiste", systemImage: "music.mic") }
+            Button { player.startRadio(from: song) } label: {
+                Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
             }
+            if !fromQueue {
+                Button { player.playNext(song); Navigator.shared.show("Lira ensuite") } label: {
+                    Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button { player.addToQueue(song); Navigator.shared.show("Ajouté à la file") } label: {
+                    Label("Ajouter à la file d'attente", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+            }
+        }
+        Section {
             if let albumId = song.albumId {
                 Button {
                     Navigator.shared.open(BrowseRoute(browseId: albumId, title: song.album ?? "Album"))
-                } label: { Label("Aller à l'album", systemImage: "square.stack") }
+                } label: {
+                    Label {
+                        Text("Ouvrir l'album")
+                        if let album = song.album, !album.isEmpty { Text(album) }
+                    } icon: { Image(systemName: "square.stack") }
+                }
             }
-            if let url = URL(string: "https://music.youtube.com/watch?v=\(song.videoId)") {
-                ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
+            if let artistId = song.artistId {
+                Button {
+                    Navigator.shared.open(BrowseRoute(browseId: artistId, title: song.artist))
+                } label: {
+                    Label {
+                        Text("Ouvrir l'artiste")
+                        if !song.artist.isEmpty { Text(song.artist) }
+                    } icon: { Image(systemName: "music.mic") }
+                }
+            }
+            Button {
+                Navigator.shared.songInfo = .init(song: song, fromPlayer: inPlayer)
+            } label: { Label("Informations sur le titre", systemImage: "info.circle") }
+        }
+    }
+}
+
+/// Song info (SongInfoDialog): the album, the release date, the counts of
+/// this exact upload and its credits, loaded when it opens.
+struct SongInfoSheet: View {
+    let song: Song
+    @Environment(\.dismiss) private var dismiss
+    @State private var info: SongInfo?
+    @State private var attempt = 0
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(spacing: 4) {
+                        Text(song.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        if !song.artist.isEmpty {
+                            Text(song.artist)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                Section {
+                    row("Album", info?.album ?? song.album)
+                    row("Date de sortie", info?.releaseDate ?? info?.releaseYear)
+                    row("Écoutes / vues", info?.views)
+                    row("Mentions J’aime", info?.likes)
+                    row("Commentaires", info?.comments)
+                } footer: {
+                    if info?.failed == true {
+                        Text("Certaines informations n’ont pas pu être chargées.").foregroundStyle(.red)
+                    }
+                }
+                if let credits = info?.credits, !credits.isEmpty {
+                    Section("Crédits") {
+                        ForEach(credits, id: \.self) { credit in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(credit.role).font(.footnote).foregroundStyle(.secondary)
+                                Text(credit.text)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Informations sur le titre")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Terminé") { dismiss() } }
+                if info?.failed == true {
+                    ToolbarItem(placement: .cancellationAction) { Button("Réessayer") { attempt += 1 } }
+                }
             }
         }
-        if account.isSignedIn {
-            Button(role: .destructive) {
-                Navigator.shared.perform("Noté « Je n'aime pas »") {
-                    try await InnerTube.shared.rate(videoId: song.videoId, .dislike)
-                }
-                if player.current?.videoId == song.videoId { player.next() }
-            } label: { Label("Je n'aime pas", systemImage: "hand.thumbsdown") }
+        .task(id: attempt) {
+            info = nil
+            info = await SongInfoRepository.load(song)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// Label on the left, value on the right; a small spinner while it loads.
+    private func row(_ label: String, _ value: String?) -> some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            if let value {
+                Text(value).multilineTextAlignment(.trailing)
+            } else if info == nil {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("Non disponible").foregroundStyle(.tertiary)
+            }
         }
     }
 }

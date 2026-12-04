@@ -26,6 +26,10 @@ struct RootView: View {
                 get: { navigator.playlistTarget.flatMap { $0.fromPlayer ? nil : $0 } },
                 set: { navigator.playlistTarget = $0 }
             )) { PlaylistPickerSheet(target: $0) }
+            .sheet(item: Binding(
+                get: { navigator.songInfo.flatMap { $0.fromPlayer ? nil : $0 } },
+                set: { navigator.songInfo = $0 }
+            )) { SongInfoSheet(song: $0.song) }
             .sheet(isPresented: $player.showNowPlaying) {
                 NowPlayingView()
                     .presentationDragIndicator(.hidden)
