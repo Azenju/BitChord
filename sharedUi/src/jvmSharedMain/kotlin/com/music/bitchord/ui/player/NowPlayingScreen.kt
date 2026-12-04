@@ -2702,6 +2702,54 @@ fun NowPlayingScreen(
                             onAddAllToPlaylist = onQueueAddAllToPlaylist,
                         )
                     },
+                    // A phone on its side: the lyrics alone, large, with the
+                    // way back, the translation and play/pause a tap away.
+                    lyricsStage = {
+                        LandscapeLyricsStage(
+                            hasLyrics = lyricsTranslation.displayedLyrics.isNotEmpty(),
+                            placeholder = if (lyricsUnavailable) {
+                                stringResource(Res.string.lyrics_not_available)
+                            } else {
+                                lyricsLoadingText
+                            },
+                            isPlaying = isPlaying,
+                            onPlayPause = onPlayPause,
+                            onClose = closeLyrics,
+                            translationToggle = {
+                                TranslationToggleButton(
+                                    state = lyricsTranslation.translationState,
+                                    showingTranslation = lyricsTranslation.showingTranslation,
+                                    enabled = !lyrics.isNullOrEmpty(),
+                                    onClick = lyricsTranslation.toggleTranslation,
+                                )
+                            },
+                        ) { panelModifier, onTap ->
+                            LyricsTranslationMotion(
+                                trigger = lyricsTranslation.transition,
+                                reduceMotion = lyricsTranslation.reduceMotion,
+                                modifier = panelModifier,
+                            ) { particleProgress ->
+                                // Only the words: a tap on a line brings up
+                                // the buttons rather than seeking, and there is
+                                // no picking lines for a card here.
+                                LyricsPanel(
+                                    lines = lyrics.orEmpty(),
+                                    subLines = lyricsTranslation.subLines,
+                                    trackKey = song.videoId,
+                                    playhead = lyricsPlayhead,
+                                    looking = !lyricsUnavailable,
+                                    isPlaying = isPlaying && position.advancing,
+                                    onSeekToLine = { onTap() },
+                                    controlsOpen = true,
+                                    onRevealControls = {},
+                                    onHideControls = {},
+                                    translationProgress = particleProgress,
+                                    centerFocus = true,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    },
                 )
             }
         } else {

@@ -3,7 +3,25 @@ package com.music.bitchord.ui.player
 import dev.chrisbanes.haze.HazeState
 import com.music.bitchord.sharedui.resources.*
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.vectorResource
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -149,6 +167,12 @@ internal fun LandscapePlayerLayout(
     lyricsPane: @Composable () -> Unit,
     queuePane: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * A phone on its side with the lyrics up shows this in place of the two
+     * columns: the lyrics alone, large — see [LandscapeLyricsStage]. Null
+     * keeps the lyrics in the right column.
+     */
+    lyricsStage: (@Composable () -> Unit)? = null,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         background(Modifier.fillMaxSize())
@@ -163,9 +187,21 @@ internal fun LandscapePlayerLayout(
         ) {
             val compact = maxHeight < LANDSCAPE_COMPACT_HEIGHT
             val gutter = if (compact) LANDSCAPE_GUTTER_COMPACT else PLAYER_GUTTER
+            // On a phone the lyrics take the whole screen. The columns stay
+            // composed underneath, only hidden, so the sleeve, its clip and the
+            // trip down to the mini player carry on exactly as they were.
+            val stage = lyricsStage != null && compact && pane == PlayerPane.Lyrics
+            val columnsAlpha by animateFloatAsState(
+                targetValue = if (stage) 0f else 1f,
+                animationSpec = tween(LANDSCAPE_STAGE_FADE_MS),
+                label = "landscapeColumns",
+            )
+            val hiddenUnderStage = if (stage) Modifier.clearAndSetSemantics {} else Modifier
 
             Row(
                 modifier = Modifier
+                    .graphicsLayer { alpha = columnsAlpha }
+                    .then(hiddenUnderStage)
                     .widthIn(max = LANDSCAPE_PLAYER_MAX_WIDTH)
                     .fillMaxSize()
                     .padding(
@@ -198,7 +234,10 @@ internal fun LandscapePlayerLayout(
                 }
 
                 AnimatedContent(
-                    targetState = pane,
+                    // Under the stage the column is the main pane: the stage
+                    // draws the lyrics itself, and a second sheet behind it
+                    // would only follow the song for nobody.
+                    targetState = if (stage) PlayerPane.Main else pane,
                     transitionSpec = {
                         fadeIn(
                             tween(
@@ -251,6 +290,7 @@ internal fun LandscapePlayerLayout(
                 Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = 8.dp)
+                    .graphicsLayer { alpha = columnsAlpha }
                     .width(38.dp)
                     .height(5.dp)
                     .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
@@ -258,6 +298,146 @@ internal fun LandscapePlayerLayout(
                     .additiveChrome(LocalPlayerChrome.current)
                     .background(chromeWhite(0.70f)),
             )
+
+            if (lyricsStage != null) {
+                AnimatedVisibility(
+                    visible = stage,
+                    enter = fadeIn(tween(LANDSCAPE_STAGE_FADE_MS)),
+                    exit = fadeOut(tween(LANDSCAPE_STAGE_FADE_MS)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    lyricsStage()
+                }
+            }
+        }
+    }
+}
+
+/** How long the stage and the columns take to hand over. */
+private const val LANDSCAPE_STAGE_FADE_MS = 250
+
+/** How long the stage's buttons stay up after a tap. */
+private const val LYRICS_STAGE_CHROME_MS = 3_000L
+
+/**
+ * The stage's lyrics are the sheet's, drawn this many times larger: a tenth
+ * and a bit of the screen's height for the sung line, held between 38 and 64
+ * points — big enough to read from across a room, never a word a line.
+ */
+private fun lyricsStageScale(height: Dp): Float =
+    (height.value * 0.12f).coerceIn(38f, 64f) / 34f
+
+/**
+ * A phone on its side with the lyrics up: nothing but the lyrics, large,
+ * scrolling with the song.
+ *
+ * A tap anywhere — on a line too, which here does not seek — brings up a way
+ * back, the translation toggle and play/pause for a few seconds, then they
+ * go again. The screen stays awake for as long as the lyrics are up (see
+ * [KeepScreenOn] in [NowPlayingScreen]).
+ *
+ * The sheet itself is [panel], the same [LyricsPanel] the right column
+ * shows, laid out at a larger density so every size in it — type, gaps,
+ * dots, glow — grows together.
+ */
+@Composable
+internal fun LandscapeLyricsStage(
+    hasLyrics: Boolean,
+    /** Shown in place of the sheet while there are no lines to draw. */
+    placeholder: String,
+    isPlaying: Boolean,
+    onPlayPause: () -> Unit,
+    onClose: () -> Unit,
+    translationToggle: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    /** The sheet; [onTap] is what a tap on one of its lines does. */
+    panel: @Composable (modifier: Modifier, onTap: () -> Unit) -> Unit,
+) {
+    var chromeShown by remember { mutableStateOf(false) }
+    // Bumped by every touch on the buttons, so the three seconds start again.
+    var chromeTouch by remember { mutableIntStateOf(0) }
+    val toggleChrome: () -> Unit = {
+        chromeShown = !chromeShown
+        if (chromeShown) chromeTouch++
+    }
+    val currentToggle by rememberUpdatedState(toggleChrome)
+    LaunchedEffect(chromeShown, chromeTouch) {
+        if (chromeShown) {
+            delay(LYRICS_STAGE_CHROME_MS)
+            chromeShown = false
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.25f))
+            // Wherever the lines leave free; a line's own tap is [panel]'s.
+            .pointerInput(Unit) { detectTapGestures { currentToggle() } },
+    ) {
+        val density = LocalDensity.current
+        val scale = lyricsStageScale(maxHeight)
+        CompositionLocalProvider(
+            LocalDensity provides Density(density.density * scale, density.fontScale),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = PLAYER_GUTTER),
+            ) {
+                if (hasLyrics) {
+                    panel(Modifier.fillMaxSize(), toggleChrome)
+                } else {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.6f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = chromeShown,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(300)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    // Watched, not taken: the buttons still get their taps.
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            chromeTouch++
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircleGlyph(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = stringResource(Res.string.close_lyrics),
+                    onClick = onClose,
+                )
+                Spacer(Modifier.weight(1f))
+                translationToggle()
+                Spacer(Modifier.width(12.dp))
+                CircleGlyph(
+                    icon = vectorResource(
+                        if (isPlaying) Res.drawable.ic_player_pause else Res.drawable.ic_player_play,
+                    ),
+                    contentDescription = stringResource(
+                        if (isPlaying) Res.string.pause else Res.string.play,
+                    ),
+                    onClick = onPlayPause,
+                )
+            }
         }
     }
 }
