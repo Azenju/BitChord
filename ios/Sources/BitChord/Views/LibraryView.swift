@@ -61,7 +61,7 @@ struct LibraryView: View {
                     .padding(.vertical, 24)
                 } else {
                     switch state {
-                    case .idle, .loading where shelves.isEmpty:
+                    case .idle where shelves.isEmpty, .loading where shelves.isEmpty:
                         ForEach(0..<3, id: \.self) { ShelfSkeleton(index: $0) }
                     case .failed where shelves.isEmpty:
                         MessageState(message: "Impossible de charger la bibliothèque", actionLabel: "Réessayer") {

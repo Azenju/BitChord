@@ -47,13 +47,15 @@ struct MeshGradientBackground: View {
     /// "Mode haute performance": every frame the screen draws, not 30 a second.
     @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
 
+    private var frameInterval: Double? { highPerformance ? nil : 1.0 / 30 }
+
     private static let anchors: [CGPoint] = [
         CGPoint(x: 0.20, y: 0.25), CGPoint(x: 0.80, y: 0.20), CGPoint(x: 0.75, y: 0.80), CGPoint(x: 0.25, y: 0.75),
     ]
     private static let speeds: [Double] = [1, -0.7, 0.85, -1.15]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: highPerformance ? nil : 1.0 / 30, paused: !continuous || paused)) { context in
+        TimelineView(.animation(minimumInterval: frameInterval, paused: !continuous || paused)) { context in
             let drift = continuous
                 ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: driftMillis * 4 / 1000)
                     / (driftMillis * 4 / 1000) * 2 * .pi

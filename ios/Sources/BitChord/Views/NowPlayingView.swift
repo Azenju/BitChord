@@ -26,7 +26,7 @@ struct NowPlayingView: View {
 
     /// A music video shows its picture in the sleeve's place (showsMusicVideo).
     /// A music video shows its picture, unless "Version musicale seule" plays it as audio.
-    private var videoMode: Bool { player.current.map(player.showsPicture) ?? false }
+    private var videoMode: Bool { player.current.map { player.showsPicture($0) } ?? false }
     enum Panel { case artwork, lyrics, queue }
 
     @EnvironmentObject private var player: PlayerModel
@@ -585,6 +585,8 @@ private struct PlayerBackdrop: View {
     var still = false
     @AppStorage(PerformanceMode.enabledKey) private var highPerformance = false
 
+    private var frameInterval: Double? { highPerformance ? nil : 1.0 / 20 }
+
     var body: some View {
         ZStack {
             palette.base
@@ -601,7 +603,7 @@ private struct PlayerBackdrop: View {
             } else if theme == "legacy" {
                 MeshGradientBackground(palette: legacyPalette, continuous: true, paused: still)
             } else if let image {
-                TimelineView(.animation(minimumInterval: highPerformance ? nil : 1 / 20, paused: still)) { context in
+                TimelineView(.animation(minimumInterval: frameInterval, paused: still)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     GeometryReader { geo in
                         let side = max(geo.size.width, geo.size.height) * 1.5

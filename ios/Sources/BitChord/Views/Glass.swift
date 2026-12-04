@@ -35,17 +35,29 @@ private struct GlassSurface<S: Shape>: ViewModifier {
                     if let tint { shape.fill(tint.opacity(0.35)) }
                 }
                 .overlay(shape.stroke(Theme.outline, lineWidth: 1))
-        } else if #available(iOS 26.0, *) {
+        } else {
+            liquid(content)
+        }
+    }
+
+    /// Apple's refracting glass on iOS 26 with "Verre liquide" on, else the frosted one.
+    @ViewBuilder private func liquid(_ content: Content) -> some View {
+        if #available(iOS 26.0, *) {
             if liquidGlass {
                 // "Meilleures performances du verre": the glass no longer reacts to touch.
-                content.glassEffect(interactive && !glassPerformance ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint),
-                                    in: shape)
+                content.glassEffect(glassStyle, in: shape)
             } else {
                 frosted(content)
             }
         } else {
             frosted(content)
         }
+    }
+
+    @available(iOS 26.0, *)
+    private var glassStyle: Glass {
+        let glass = Glass.regular.tint(tint)
+        return interactive && !glassPerformance ? glass.interactive() : glass
     }
 
     /// The frosted material with a light rim: glass before iOS 26, or with "Verre liquide" off.
