@@ -40,7 +40,7 @@ struct SearchPlayingBars: View {
             let ms = Int(context.date.timeIntervalSinceReferenceDate * 1000)
             Canvas { canvas, size in
                 for (index, minimum) in Self.minimums.enumerated() {
-                    let h = size.height * Self.height(index, minimum, ms)
+                    let h = size.height * CGFloat(Self.height(index, minimum, ms))
                     let rect = CGRect(x: CGFloat(index) * 5, y: size.height - h, width: 3, height: h)
                     canvas.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(.white))
                 }

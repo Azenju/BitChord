@@ -89,7 +89,7 @@ jobs:
         run: |
           sdk=$(xcrun --sdk iphoneos --show-sdk-path)
           find Sources/BitChord -name '*.swift' -print0 | xargs -0 \
-            xcrun swiftc -typecheck -sdk "$sdk" -target arm64-apple-ios17.0 \
+            xcrun swiftc -wmo -emit-sil -o /dev/null -sdk "$sdk" -target arm64-apple-ios17.0 \
               -swift-version 5 -module-name BitChord 2>&1 | tee typecheck.log || true
           echo "errors: $(grep -c ': error:' typecheck.log || true)"
           ! grep -q ': error:' typecheck.log
