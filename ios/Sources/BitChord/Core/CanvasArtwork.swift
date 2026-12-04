@@ -41,6 +41,16 @@ struct CanvasArtwork: Codable, Hashable {
             || Canvas.fold(album!) == Canvas.fold(wantAlbum!)
         return titleOK && artistOK && albumOK
     }
+
+    /// On a phone the player runs the 3:4 rendition, with the square one behind it (nowPlayingRendition).
+    func nowPlayingRendition(fullWindow: Bool) -> CanvasArtwork {
+        guard fullWindow, let tall = portraitURL else { return self }
+        var copy = self
+        copy.url = tall
+        copy.fallbackURL = url
+        copy.portraitURL = nil
+        return copy
+    }
 }
 
 /// The lookups and their shared rules (CanvasRepository.kt).

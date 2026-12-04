@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var addons = AddonStore.shared
+    @ObservedObject private var canvasSettings = CanvasSettings.shared
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerModel
     @State private var showLogin = false
@@ -76,6 +77,23 @@ struct SettingsView: View {
                     Text("Lecture")
                 } footer: {
                     Text("Sans Premium, YouTube plafonne à l'AAC 128 kbps : c'est ce que l'appli prend toujours, le 96 kbps n'est qu'un dernier recours. Pour du FLAC ou du Hi-Res, ajoute un addon.")
+                }
+                Section {
+                    Toggle(isOn: $canvasSettings.animatedCanvas) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Pochette animée", systemImage: "play.square.stack")
+                            Text("Lit la vidéo en boucle que proposent certaines sorties au lieu d'une pochette fixe")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    // Part of the switch above, and only while it is on.
+                    if canvasSettings.animatedCanvas {
+                        Toggle("Lire la pochette animée avec les données mobiles", isOn: $canvasSettings.canvasOverCellular)
+                            .padding(.leading, 36)
+                    }
+                } header: {
+                    Text("Lecteur")
                 }
                 Section("Paroles") {
                     NavigationLink {

@@ -16,6 +16,14 @@ struct NowPlayingView: View {
     @State private var panel: Panel = .artwork
     @State private var palette = ArtPalette.fallback
     @ObservedObject private var navigator = Navigator.shared
+    @ObservedObject private var canvasSettings = CanvasSettings.shared
+    /// The playing track's looping clip, if it has one (rememberCanvasArtwork).
+    @State private var canvas: CanvasArtwork?
+    @State private var clipAspect: CGFloat = 0
+    @State private var clipRendered = false
+
+    /// The clip stands in for the still only once a frame of it is on screen.
+    private var clipShown: Bool { canvas != nil && clipRendered && clipAspect > 0 }
 
     var body: some View {
         GeometryReader { geo in
@@ -23,13 +31,47 @@ struct NowPlayingView: View {
             ZStack(alignment: .top) {
                 PlayerBackdrop(image: player.artworkImage, palette: palette)
 
-                // The sleeve, edge to edge, fading out into the page.
-                HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
-                    .frame(width: width, height: width)
+                // The sleeve, edge to edge, fading out into the page; its clip
+                // over it, as tall as the clip is, the dissolve kept to the
+                // banner's own height.
+                ZStack(alignment: .top) {
+                    HeroArtwork(url: player.current?.thumbnailURL.map(largeArtwork), image: player.artworkImage)
+                        .frame(width: width, height: width)
+                        .opacity(clipShown ? 0 : 1)
+                    if let canvas {
+                        let height = width / (clipAspect > 0 ? clipAspect : 1)
+                        CanvasVideo(
+                            canvas: canvas,
+                            playing: player.isPlaying && panel == .artwork,
+                            onAspect: { if abs(clipAspect - $0) > 0.001 { clipAspect = $0 } },
+                            onRendered: { if clipRendered != $0 { clipRendered = $0 } }
+                        )
+                        .id(canvas.url)
+                        .frame(width: width, height: height)
+                        .mask(BottomFadeMask(fraction: min(width * Self.heroFade / height, 1)))
+                        .opacity(clipShown ? 1 : 0)
+                    }
+                }
+                .frame(width: width, alignment: .top)
+                .opacity(panel == .artwork ? 1 : 0)
+                .scaleEffect(panel == .artwork ? 1 : 1.08, anchor: .top)
+                .animation(.easeInOut(duration: 0.35), value: panel)
+                .animation(.easeInOut(duration: 0.4), value: clipShown)
+                .ignoresSafeArea(edges: .top)
+
+                // A clip tall enough to run on under the controls stays visible
+                // through them; the scrim keeps the text readable (PortraitClipScrim).
+                if clipShown && clipAspect < 0.7 {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .clear, location: 0.4),
+                        .init(color: .black.opacity(0.7), location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
                     .opacity(panel == .artwork ? 1 : 0)
-                    .scaleEffect(panel == .artwork ? 1 : 1.08, anchor: .top)
                     .animation(.easeInOut(duration: 0.35), value: panel)
-                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
+                }
 
                 VStack(spacing: 0) {
                     header
@@ -62,10 +104,53 @@ struct NowPlayingView: View {
         .task(id: player.current?.videoId) {
             if let image = player.artworkImage { palette = ArtPalette.from(image) }
         }
+        .task(id: CanvasLookup(videoId: player.current?.videoId, album: player.current?.album, allowed: canvasSettings.allowedNow)) {
+            await lookUpCanvas()
+        }
+        .onChange(of: canvas?.url) {
+            clipAspect = 0
+            clipRendered = false
+        }
         .onChange(of: player.artworkImage) { _, image in
             guard let image else { return }
             withAnimation(.easeInOut(duration: 0.6)) { palette = ArtPalette.from(image) }
         }
+    }
+
+    // MARK: Animated cover
+
+    /// Share of the banner's height given over to its dissolve (HERO_FADE_FRACTION).
+    static let heroFade: CGFloat = 0.42
+
+    private struct CanvasLookup: Equatable {
+        var videoId: String?
+        var album: String?
+        var allowed: Bool
+    }
+
+    /// Whatever is settled for the track paints at once; a clip found for the
+    /// last cut of the same song is carried while it still answers to it.
+    /// Without an album the search waits a moment for one, since that is the
+    /// field the catalogues match on, then goes out anyway. An empty answer
+    /// never pulls a playing clip out from under itself.
+    private func lookUpCanvas() async {
+        guard let song = player.current, canvasSettings.allowedNow else {
+            canvas = nil
+            return
+        }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        if let known = await CanvasRepository.shared.cached(song) {
+            canvas = known.nowPlayingRendition(fullWindow: phone)
+        } else if let carried = canvas, !carried.matches(title: song.title, artist: song.artist, album: song.album) {
+            canvas = nil
+        }
+        if canvas == nil && song.album == nil {
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        guard !Task.isCancelled else { return }
+        let found = await CanvasRepository.shared.canvas(for: song)
+        guard !Task.isCancelled, player.current?.videoId == song.videoId else { return }
+        if let found { canvas = found.nowPlayingRendition(fullWindow: phone) }
     }
 
     // MARK: Header
@@ -288,14 +373,7 @@ private struct HeroArtwork: View {
             }
         }
         .clipped()
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: 0.62),
-                .init(color: .black.opacity(0.55), location: 0.8),
-                .init(color: .clear, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
-        )
+        .mask(BottomFadeMask(fraction: NowPlayingView.heroFade))
     }
 }
 
