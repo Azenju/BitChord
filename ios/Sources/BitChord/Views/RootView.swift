@@ -42,136 +42,66 @@ struct RootView: View {
             )
     }
 
-    /// The mini player is not laid out here but on every page, through
-    /// `miniPlayerInset()`: the iOS 26 tab-bar accessory never showed on a
-    /// device, and an overlay cannot know the tab bar's height on every iOS.
-    @ViewBuilder private var content: some View {
-        if #available(iOS 26.0, *) {
-            modernTabs.tabBarMinimizeBehavior(.onScrollDown)
-        } else if #available(iOS 18.0, *) {
-            modernTabs
-        } else {
-            legacyTabs
-        }
-    }
+    static let tabs: [NavTab] = [
+        NavTab(id: .home, label: "Accueil", systemImage: "house.fill"),
+        NavTab(id: .explore, label: "Explorer", systemImage: "square.grid.2x2.fill"),
+        NavTab(id: .radio, label: "Radio", systemImage: "dot.radiowaves.left.and.right"),
+        NavTab(id: .library, label: "Bibliothèque", systemImage: "square.stack.fill"),
+        NavTab(id: .search, label: "Rechercher", systemImage: "magnifyingglass"),
+    ]
 
-    /// Search as its own glass circle at the end of the bar, as on Android
-    /// (GlassNavBar.kt), which copies iOS 26.
-    @available(iOS 18.0, *)
-    private var modernTabs: some View {
-        TabView(selection: $tab) {
-            Tab("Accueil", systemImage: "house.fill", value: TabID.home) {
-                NavigationStack(path: path(.home)) { HomeView() }
-            }
-            Tab("Explorer", systemImage: "square.grid.2x2.fill", value: TabID.explore) {
-                NavigationStack(path: path(.explore)) { ExploreView() }
-            }
-            Tab("Radio", systemImage: "dot.radiowaves.left.and.right", value: TabID.radio) {
-                NavigationStack(path: path(.radio)) { RadioView() }
-            }
-            Tab("Bibliothèque", systemImage: "square.stack.fill", value: TabID.library) {
-                NavigationStack(path: path(.library)) { LibraryView() }
-            }
-            Tab(value: TabID.search, role: .search) {
-                NavigationStack(path: path(.search)) { SearchView() }
-            }
-        }
-    }
+    /// The tabs opened so far: each is built the first time it is shown and
+    /// then kept, so it comes back where it was left.
+    @State private var opened: Set<TabID> = [.home]
 
-    private var legacyTabs: some View {
-        TabView(selection: $tab) {
-            NavigationStack(path: path(.home)) { HomeView() }
-                .tabItem { Label("Accueil", systemImage: "house.fill") }
-                .tag(TabID.home)
-            NavigationStack(path: path(.explore)) { ExploreView() }
-                .tabItem { Label("Explorer", systemImage: "square.grid.2x2.fill") }
-                .tag(TabID.explore)
-            NavigationStack(path: path(.radio)) { RadioView() }
-                .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
-                .tag(TabID.radio)
-            NavigationStack(path: path(.library)) { LibraryView() }
-                .tabItem { Label("Bibliothèque", systemImage: "square.stack.fill") }
-                .tag(TabID.library)
-            NavigationStack(path: path(.search)) { SearchView() }
-                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
-                .tag(TabID.search)
-        }
-    }
-}
-
-/// The floating bar above the tabs (MiniPlayer.kt): artwork, title, play/pause, next.
-struct MiniPlayerContent: View {
-    @EnvironmentObject private var player: PlayerModel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Artwork(url: player.current?.thumbnailURL, cornerRadius: 8)
-                .frame(width: 40, height: 40)
-                .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(player.current?.title ?? "Pas de lecture en cours")
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                if let artist = player.current?.artist {
-                    Text(artist).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 4)
-            Group {
-                if player.isLoading {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button { player.togglePlay() } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 40, height: 40)
-                            .contentShape(Rectangle())
+    /// The pages under the floating bar (GlassNavBar.kt). The system tab bar
+    /// is not used: the bar folds with the now playing controls into one row,
+    /// which it cannot do, and its iOS 26 accessory never showed on a device.
+    private var content: some View {
+        GeometryReader { proxy in
+            let safeBottom = proxy.safeAreaInsets.bottom
+            ZStack {
+                ForEach(Self.tabs) { item in
+                    if opened.contains(item.id) {
+                        NavigationStack(path: path(item.id)) { page(item.id) }
+                            .safeAreaPadding(.bottom, NavBarMetrics.contentInset(hasAccessory: player.current != nil,
+                                                                                 safeBottom: safeBottom))
+                            .opacity(tab == item.id ? 1 : 0)
+                            .allowsHitTesting(tab == item.id)
+                            .accessibilityHidden(tab != item.id)
                     }
                 }
             }
-            .font(.system(size: 22))
-            .frame(width: 40, height: 40)
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 20)).frame(width: 40, height: 40).contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                FloatingNavBar(tabs: Self.tabs, selection: $tab) {
+                    // Tapping the tab in front again goes back to its first page.
+                    paths[tab] = NavigationPath()
+                }
+                // The foot 21pt off the screen's edge; under the keyboard while it is up.
+                .offset(y: safeBottom - (safeBottom > 0 ? NavBarMetrics.footOffset : 12))
             }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .frame(height: 56)
-        .contentShape(Capsule())
-        .onTapGesture { if player.current != nil { player.showNowPlaying = true } }
-        .gesture(
-            DragGesture(minimumDistance: 16).onEnded { value in
-                if value.translation.height < -24, player.current != nil { player.showNowPlaying = true }
-            }
-        )
+        .onChange(of: tab) { _, new in
+            opened.insert(new)
+            TabBarState.shared.expand()
+        }
+    }
+
+    @ViewBuilder private func page(_ id: TabID) -> some View {
+        switch id {
+        case .home: HomeView()
+        case .explore: ExploreView()
+        case .radio: RadioView()
+        case .library: LibraryView()
+        case .search: SearchView()
+        }
     }
 }
 
 extension View {
-    /// Leaves room under scrolling content for the floating mini player
-    /// (iOS 17–18; iOS 26 lays the accessory out itself).
+    /// Folds the floating bar with the page's scrolling. The room under the
+    /// page for the bar is left by RootView.
     func miniPlayerInset() -> some View {
-        modifier(MiniPlayerInset())
-    }
-}
-
-private struct MiniPlayerInset: ViewModifier {
-    @EnvironmentObject private var player: PlayerModel
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if player.current != nil {
-                MiniPlayerContent()
-                    .glass(RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: true)
-                    .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(duration: 0.35), value: player.current != nil)
+        collapsesTabBar()
     }
 }
