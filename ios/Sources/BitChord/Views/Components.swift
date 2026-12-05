@@ -133,19 +133,18 @@ struct SongMenuItems: View {
             }
         }
         Section {
-            if let albumId = song.albumId {
-                Button {
-                    Navigator.shared.open(BrowseRoute(browseId: albumId, title: song.album ?? "Album"))
-                } label: {
-                    Label {
-                        Text("Ouvrir l'album")
-                        if let album = song.album, !album.isEmpty { Text(album) }
-                    } icon: { Image(systemName: "square.stack") }
-                }
+            // Always offered: a track that came without its album or its
+            // artist's channel (Recents, history, a video) has them looked up.
+            Button { Navigator.shared.openAlbum(of: song) } label: {
+                Label {
+                    Text("Ouvrir l'album")
+                    if let album = song.album, !album.isEmpty { Text(album) }
+                } icon: { Image(systemName: "square.stack") }
             }
-            if let artistId = song.artistId {
+            if !song.artist.isEmpty || song.artistId != nil {
                 Button {
-                    Navigator.shared.open(BrowseRoute(browseId: artistId, title: song.artist))
+                    let credit = ArtistCredits.credits(song).first
+                    Navigator.shared.openArtist(credit?.name ?? song.artist, id: credit?.browseId ?? song.artistId)
                 } label: {
                     Label {
                         Text("Ouvrir l'artiste")
