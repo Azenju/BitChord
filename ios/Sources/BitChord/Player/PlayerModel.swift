@@ -1715,8 +1715,6 @@ final class PlayerModel: ObservableObject {
     }
 
     private func updateNowPlayingInfo() {
-        // The home screen widget, as the lock screen.
-        WidgetShare.update(song: current, isPlaying: isPlaying, artwork: artworkImage)
         guard let song = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return

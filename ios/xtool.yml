@@ -1,12 +1,4 @@
 version: 1
 bundleID: com.music.bitchord.ios
-product: BitChord
 infoPath: Info.plist
 iconPath: Icon.png
-entitlementsPath: BitChord.entitlements
-# The "En cours de lecture" widget. To build without it, remove the
-# entitlementsPath line above and the extensions block below.
-extensions:
-  - product: BitChordWidget
-    infoPath: BitChordWidget-Info.plist
-    entitlementsPath: BitChordWidget.entitlements

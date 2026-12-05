@@ -41,11 +41,6 @@ struct RootView: View {
             )) { SongSheet(target: $0) }
             // A party invite (bitchord://party/CODE or …/invite/CODE).
             .onOpenURL { url in
-                // The widget: straight to the player.
-                if url.scheme == "bitchord" && url.host == "nowplaying" {
-                    if player.current != nil { player.showNowPlaying = true }
-                    return
-                }
                 guard let parsed = JamInviteLink.parse(url.absoluteString) else { return }
                 player.showNowPlaying = false
                 navigator.partyInvite = PartyInvite(code: parsed.code, server: parsed.server)
