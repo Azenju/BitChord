@@ -17,6 +17,7 @@ import com.music.bitchord.data.taste.TasteSignal
 import com.music.bitchord.data.taste.newDirection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -107,6 +108,11 @@ object TasteSession {
      * Starts the profile from the likes and Replay, once, and keeps Replay's
      * most played at hand for the favourites.
      */
+    fun seedIfNeeded() = seedIfNeeded(ownScope)
+
+    /** For work that must outlive the screen that started it (the settings page's switch). */
+    private val ownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun seedIfNeeded(scope: CoroutineScope) {
         if (!TasteSettings.enabled || !seeding.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {

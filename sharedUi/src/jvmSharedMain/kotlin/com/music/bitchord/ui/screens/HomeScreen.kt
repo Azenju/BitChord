@@ -155,6 +155,11 @@ fun HomeScreen(
     artworkMotion: Boolean = true,
     /** The Replay year story's button beside the wordmark, or null for none. See [ReplayYearButton]. */
     replayYear: ReplayYearBadge? = null,
+    /**
+     * A row of the app's own under Top Picks ("Vos mix du jour", when the
+     * personalised recommendations are on), or null for none.
+     */
+    belowTopPicks: (@Composable () -> Unit)? = null,
 ) {
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
     val feedReady = state !is UiState.Loading
@@ -212,6 +217,9 @@ fun HomeScreen(
                     }
                     topPicks == null && topPicksLoading -> topPicksSkeleton()
                 }
+            }
+            if (belowTopPicks != null) {
+                item(key = "daily-mixes") { belowTopPicks() }
             }
             when (state) {
                 is UiState.Loading -> {

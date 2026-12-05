@@ -230,6 +230,9 @@ import com.music.bitchord.playback.hasYouTubeOriginal
 import com.music.bitchord.playback.loadAutoplayTracks
 import com.music.bitchord.playback.TasteSession
 import com.music.bitchord.ui.taste.FavouriteArtistsScreen
+import com.music.bitchord.ui.taste.DailyMixModel
+import com.music.bitchord.ui.taste.DailyMixShelf
+import com.music.bitchord.data.taste.DailyMix
 import com.music.bitchord.ui.taste.RecommendationsScreen
 import com.music.bitchord.playback.asStationEntry
 import com.music.bitchord.data.taste.TasteProfile
@@ -1845,6 +1848,40 @@ private fun BitChordApp(
                 activeController.playSongs(station, 0)
                 activeController.commitRadioQueue()
             }
+        }
+    }
+    /**
+     * "Vos mix du jour" (personalised recommendations): put the mix together,
+     * then play it as a station, like a Top Pick.
+     */
+    val playDailyMix: (DailyMix) -> Unit = { mix ->
+        if (controller != null && !refusedByHost()) {
+            val request = ++playRequestGeneration
+            DailyMixModel.play(
+                mix = mix,
+                scope = scope,
+                context = TasteSession.listeningContext(),
+                onReady = { songs ->
+                    val activeController = controller
+                    if (request == playRequestGeneration && activeController != null) {
+                        val station = songs.map {
+                            it.copy(
+                                radioName = mix.title,
+                                playbackSource = mix.title,
+                                playbackSourceType = PlaybackSourceType.HOME,
+                                playbackSourceId = null,
+                            )
+                        }
+                        activeRadioSeed = null
+                        activeController.beginRadioQueue()
+                        activeController.playSongs(station, 0)
+                        activeController.commitRadioQueue()
+                    }
+                },
+                onFailed = {
+                    Toast.makeText(context, "Impossible de préparer ce mix", Toast.LENGTH_SHORT).show()
+                },
+            )
         }
     }
     /**
@@ -3635,6 +3672,11 @@ private fun BitChordApp(
                                 // Nothing on Home is seen while the greeting covers it.
                                 artworkMotion = artworkMotion,
                                 replayYear = replayYearBadge,
+                                belowTopPicks = if (recsEnabled) {
+                                    { DailyMixShelf(onPlay = playDailyMix) }
+                                } else {
+                                    null
+                                },
                                 onTopPickLongPress = { pick ->
                                     pick.browseId?.let { browseId ->
                                         onShelfLongPress(
