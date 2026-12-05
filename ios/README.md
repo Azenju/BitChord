@@ -4,26 +4,26 @@ Réécriture SwiftUI de l'application Android BitChord. Elle se compile **sans M
 soit sur ton PC Linux avec [xtool](https://github.com/xtool-org/xtool), soit
 automatiquement par GitHub Actions à chaque modification.
 
-## Ce qui marche dans cette première version
+## Ce qui marche
 
-- Onglets Accueil, Explorer (nouveautés, humeurs et genres), Radio, Bibliothèque, Recherche
-- Pages album, playlist, artiste et humeur
-- Lecteur : mini-lecteur, écran plein avec fond flouté animé, barre de progression,
-  file d'attente, répétition, radio automatique en fin de file
-- Paroles synchronisées (LRCLIB)
-- Écran verrouillé, Centre de contrôle, AirPlay, lecture en arrière-plan
-- Titres aimés et historique, stockés sur le téléphone
+- Onglets Accueil, Explorer (nouveautés, humeurs et genres), Bibliothèque, Recherche
+- Pages album, playlist, artiste et humeur, ouvertes en zoom depuis leur carte
+- Lecteur : mini-lecteur qui s'ouvre en grandissant, écran plein avec fond flouté
+  animé, file d'attente, répétition, fondu enchaîné, radio automatique en fin de file
+- Paroles synchronisées, plein écran en paysage
+- Écran verrouillé (pochette animée sur iOS 26), Centre de contrôle, AirPlay
 - Connexion au compte YouTube Music (Réglages > Compte) : accueil personnalisé,
-  et dans Bibliothèque tes titres aimés, playlists, albums, artistes, mixes et
-  historique. Si Google refuse la page de connexion intégrée, le menu « … »
-  permet de coller le cookie de music.youtube.com copié depuis un navigateur.
+  et dans Bibliothèque tes playlists, albums, artistes, abonnements et podcasts,
+  avec filtres, tri, grille ou liste, éléments épinglés et recherche
+- Recommandations personnalisées (Réglages > Préférences de contenu) : profil de
+  goûts sur le téléphone, « Vos mix du jour » sur l'Accueil
+- Listen Together, égaliseur, Replay, scrobbling Last.fm
+- Hors ligne : bandeau « Pas de connexion », rechargement au retour du réseau
+- Le texte suit la taille du texte de l'iPhone (réglage pour la couper)
 - Sources Hi-Res (Réglages > Sources Hi-Res) : le même protocole d'addons que
-  l'application Android. Chaque titre est cherché sur tes addons avant YouTube,
-  et la qualité jouée s'affiche sous le titre. Les flux DASH et chiffrés ne sont
-  pas lisibles sur iOS ; l'addon suivant ou YouTube prend alors le relais.
+  l'application Android
 
-Pas encore : téléchargements, Automix,
-Listen Together, égaliseur.
+Pas encore : téléchargements, Automix, minuterie de veille, vitesse de lecture.
 
 ## Option 1 : récupérer le .ipa compilé par GitHub (le plus simple)
 
