@@ -358,7 +358,9 @@ struct SearchView: View {
                     .buttonStyle(.plain)
                     .contextMenu { SongMenuItems(song: song) }
             case .browse(let item):
-                Button { open(item) } label: { BrowseRow(item: item) }
+                Button { open(item) } label: {
+                BrowseRow(item: item).modifier(ZoomSource(route: BrowseRoute(browseId: item.browseId, title: item.title)))
+            }
                     .buttonStyle(.plain)
             }
         }
@@ -413,7 +415,9 @@ struct SearchView: View {
                 .buttonStyle(.plain)
                 .contextMenu { SongMenuItems(song: song) }
         case .browse(let item):
-            Button { open(item) } label: { BrowseRow(item: item) }
+            Button { open(item) } label: {
+                BrowseRow(item: item).modifier(ZoomSource(route: BrowseRoute(browseId: item.browseId, title: item.title)))
+            }
                 .buttonStyle(.plain)
         }
     }
