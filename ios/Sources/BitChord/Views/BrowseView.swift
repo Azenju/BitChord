@@ -24,6 +24,11 @@ struct BrowseView: View {
     /// An album's animated cover, or an artist's clip.
     @State private var canvas: CanvasArtwork?
     @State private var viewport = CGSize(width: 390, height: 844)
+    /// The tallest the page has been at its current width. The sleeve's
+    /// layout is decided on it, not on the height of the moment: that one
+    /// shrinks as the tab bar folds on a scroll and as the page zooms in,
+    /// and the sleeve went back to a square each time (IMG_0450).
+    @State private var tallest: CGFloat = 844
     /// The filter box under the header, and what is typed in it (DetailSearchField).
     @State private var searching = false
     @State private var query = ""
@@ -41,7 +46,7 @@ struct BrowseView: View {
     /// the top of the screen, where the window is tall enough to keep a page under it.
     private var bleedsSleeve: Bool {
         fullBleedDetail && !isArtist && !isCollection && page?.thumbnailURL != nil
-            && viewport.width <= viewport.height * 0.62
+            && viewport.width <= tallest * 0.62
     }
     private var isAlbum: Bool { route.browseId.hasPrefix("MPRE") }
     /// Library and mood pages are lists of cards, with no release header.
@@ -102,7 +107,11 @@ struct BrowseView: View {
         .animation(.easeOut(duration: 0.3), value: page == nil)
         // The artist photo runs up under the bar; a release's sleeve is framed below it.
         .ignoresSafeArea(edges: isArtist || bleedsSleeve ? .top : [])
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            // A new width (a turn of the phone, a split screen) starts over.
+            tallest = size.width == viewport.width ? max(tallest, size.height) : size.height
+            viewport = size
+        }
         .background(background.ignoresSafeArea())
         .environment(\.colorScheme, isCollection ? colorScheme : .dark)
         .overlay { LoadingOverlay(isLoading: isLoading, error: error, isEmpty: page == nil) { Task { await load() } } }
