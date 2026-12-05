@@ -447,6 +447,7 @@ struct NowPlayingView: View {
                         .accessibilityLabel("Quitter les paroles")
                     Spacer(minLength: 0)
                     GlassCircleButton(systemImage: player.isPlaying ? "pause.fill" : "play.fill", size: 42, glyph: 17) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         player.togglePlay()
                         stageTick += 1
                     }
@@ -594,9 +595,10 @@ struct NowPlayingView: View {
                 // Guests get no star: there is no account to record it against.
                 if account.isSignedIn {
                     let liked = library.isLiked(song)
-                    GlassCircleButton(systemImage: liked ? "star.fill" : "star", size: 34, glyph: 16, active: liked) {
+                    GlassCircleButton(systemImage: liked ? "star.fill" : "star", size: 34, glyph: 16, active: liked, bounces: true) {
                         library.toggleLike(song)
                     }
+                    .accessibilityLabel(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
                 }
                 Menu {
                     SongMenuItems(song: song)
@@ -652,7 +654,8 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
             if let song = player.current {
                 let liked = library.isLiked(song)
-                GlassCircleButton(systemImage: liked ? "star.fill" : "star", active: liked) { library.toggleLike(song) }
+                GlassCircleButton(systemImage: liked ? "star.fill" : "star", active: liked, bounces: true) { library.toggleLike(song) }
+                    .accessibilityLabel(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
             }
         }
         .padding(.bottom, 8)
@@ -672,6 +675,7 @@ struct NowPlayingView: View {
     private var transport: some View {
         HStack(spacing: 0) {
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 backTaps += 1
                 player.previous()
             } label: {
@@ -683,7 +687,10 @@ struct NowPlayingView: View {
             .opacity(party.controlsLocked ? 0.3 : 1)
             .disabled(party.controlsLocked)
             .frame(maxWidth: .infinity)
-            Button { player.togglePlay() } label: {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                player.togglePlay()
+            } label: {
                 ZStack {
                     if player.isLoading {
                         ProgressView().controlSize(.large).tint(.white)
@@ -699,6 +706,7 @@ struct NowPlayingView: View {
             .buttonStyle(PressScaleStyle())
             .frame(maxWidth: .infinity)
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 nextTaps += 1
                 player.next()
             } label: {

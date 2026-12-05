@@ -80,12 +80,24 @@ struct GlassCircleButton: View {
     var size: CGFloat = 34
     var glyph: CGFloat = 16
     var active = false
+    /// The glyph bounces and the phone taps back on a press (the star).
+    var bounces = false
     let action: () -> Void
+    @State private var presses = 0
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if bounces {
+                presses += 1
+                // Turning it on is the firmer tap.
+                UIImpactFeedbackGenerator(style: active ? .light : .medium).impactOccurred()
+            }
+            action()
+        } label: {
             Image(systemName: systemImage)
                 .font(.system(size: glyph, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: presses)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }

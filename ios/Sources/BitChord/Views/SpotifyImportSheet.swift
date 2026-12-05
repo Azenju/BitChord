@@ -48,10 +48,10 @@ struct SpotifyImportSheet: View {
                             .multilineTextAlignment(.center)
                         field("open.spotify.com/playlist/…", text: $link)
                             .keyboardType(.URL)
-                        Text("Language preference")
+                        Text("Langue préférée")
                             .font(.system(size: 13, weight: .semibold))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        field("e.g. Punjabi, Marathi, Korean…", text: $language)
+                        field("ex. français, espagnol, coréen…", text: $language)
                         if signedIn {
                             Text("Qui peut la voir")
                                 .font(.system(size: 13, weight: .semibold))

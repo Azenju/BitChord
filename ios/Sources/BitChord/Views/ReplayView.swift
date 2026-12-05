@@ -48,21 +48,26 @@ final class ReplayModel: ObservableObject {
 // MARK: - Formatting (ReplayModel.kt)
 
 enum ReplayFormat {
-    /// "12 min", "2h 05min", "1,234 min".
+    /// "12 min", "2 h 05 min", "1 234 min", as French writes them.
     static func listening(_ ms: Int64) -> String {
         let minutes = ms / 60_000
         if minutes < 60 { return "\(minutes) min" }
-        if minutes < 1_440 { return "\(minutes / 60)h \(minutes % 60)min" }
+        if minutes < 1_440 { return "\(minutes / 60) h \(String(format: "%02d", Int(minutes % 60))) min" }
         return "\(grouped(minutes)) min"
     }
 
     static func minutes(_ ms: Int64) -> String { grouped(ms / 60_000) }
 
-    static func grouped(_ value: Int64) -> String {
+    /// Thousands set apart with a thin space, "1 234" (made once: this runs per frame in the counters).
+    private static let thousands: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "en_US")
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        formatter.locale = Locale(identifier: "fr_FR")
+        return formatter
+    }()
+
+    static func grouped(_ value: Int64) -> String {
+        thousands.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 
     static func plays(_ count: Int) -> String {
@@ -73,8 +78,7 @@ enum ReplayFormat {
         switch hour {
         case 0: return "minuit"
         case 12: return "midi"
-        case 1...11: return "\(hour) AM"
-        default: return "\(hour - 12) PM"
+        default: return "\(hour) h"
         }
     }
 
