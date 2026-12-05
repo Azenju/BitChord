@@ -1,0 +1,163 @@
+name: iOS
+
+# Builds the SwiftUI app in ios/ into an unsigned .ipa, with xtool — the same
+# tool that builds it on Linux. Sideload the .ipa with SideStore, AltStore or
+# Sideloadly, which sign it with your own Apple ID.
+on:
+  push:
+    branches: [main, 'claude/**', 'ios/**']
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      typecheck_only:
+        description: "Only type-check the app against the iOS SDK and list every error (no .ipa)"
+        type: boolean
+        default: false
+
+# Read-only unless a job says otherwise.
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Quick check on Linux: every Swift file must at least parse. Also tells a
+  # runner problem apart from a code problem when the macOS job never starts.
+  syntax:
+    name: Swift syntax (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse every file
+        run: swiftc -parse ios/Sources/BitChord/*.swift ios/Sources/BitChord/*/*.swift
+      # The networking and parsing code needs only Foundation, so Linux can
+      # type-check it fully; the UI needs the iOS SDK.
+      - name: Type-check the non-UI code
+        run: |
+          swiftc -typecheck -swift-version 5 \
+            ios/Sources/BitChord/Core/*.swift \
+            ios/Sources/BitChord/Player/StreamResolver.swift
+      - name: Check the addon protocol, account signing and lyrics parsers
+        run: |
+          swiftc -swift-version 5 -o addoncheck \
+            ios/Sources/BitChord/Core/*.swift \
+            ios/Sources/BitChord/Player/StreamResolver.swift \
+            ios/Tools/AddonCheck/main.swift
+          ./addoncheck
+      # Informational: which YouTube clients give playable URLs right now
+      # (from GitHub's network, which YouTube treats more harshly than a phone).
+      - name: Probe YouTube streams
+        continue-on-error: true
+        run: |
+          swiftc -swift-version 5 -o probe \
+            ios/Sources/BitChord/Core/*.swift \
+            ios/Sources/BitChord/Player/StreamResolver.swift \
+            ios/Tools/StreamProbe/main.swift
+          ./probe
+
+  # Manual only (Actions > iOS > Run workflow): the app is built with xtool on
+  # Linux; the GitHub Mac stays available for when that is not an option.
+  # Manual only: every compile error in one list, without building or
+  # publishing anything (xtool stops at the first failing batch of files).
+  typecheck:
+    name: Type-check (iOS SDK)
+    if: github.event_name == 'workflow_dispatch' && inputs.typecheck_only
+    # Intel: the arm64 Macs are often short of capacity.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+      - name: Type-check every file
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          find Sources/BitChord -name '*.swift' -print0 | xargs -0 \
+            xcrun swiftc -wmo -emit-sil -o /dev/null -sdk "$sdk" -target arm64-apple-ios17.0 \
+              -swift-version 5 -module-name BitChord 2>&1 | tee typecheck.log || true
+          echo "errors: $(grep -c ': error:' typecheck.log || true)"
+          ! grep -q ': error:' typecheck.log
+
+  ipa:
+    name: Unsigned .ipa
+    if: github.event_name == 'workflow_dispatch' && !inputs.typecheck_only
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      # Only to publish the .ipa to the ios-nightly pre-release.
+      contents: write
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      # The app uses iOS 26 APIs (behind #available), so build with the newest
+      # Xcode on the image.
+      - name: Select the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          swift --version
+
+      # Pinned and checksummed (the same build the Homebrew cask installs).
+      - name: Install xtool
+        env:
+          XTOOL_VERSION: 1.24.0
+          XTOOL_SHA256: a56e98d69dea02a97a17e609f0ae8771c57ffaab23f1d62513fd9ada222026b3
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xtool.app.zip" \
+            "https://github.com/xtool-org/xtool/releases/download/$XTOOL_VERSION/xtool.app.zip"
+          echo "$XTOOL_SHA256  $RUNNER_TEMP/xtool.app.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xtool.app.zip" "$RUNNER_TEMP/xtool"
+          echo "$RUNNER_TEMP/xtool/xtool.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: xtool dev build --ipa --configuration release
+
+      - name: Collect the .ipa
+        run: |
+          ipa=$(find . -name '*.ipa' -not -path './.build/*' | head -1)
+          if [ -z "$ipa" ]; then ipa=$(find . -name '*.ipa' | head -1); fi
+          test -n "$ipa"
+          mkdir -p ../dist
+          cp "$ipa" ../dist/BitChord-unsigned.ipa
+          ls -lh ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-ios-unsigned
+          path: dist/BitChord-unsigned.ipa
+          if-no-files-found: error
+
+      # A fixed download link for the phone: SideStore and AltStore can install
+      # straight from it, no computer or GitHub login needed.
+      - name: Publish to the ios-nightly pre-release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view ios-nightly >/dev/null 2>&1; then
+            gh release create ios-nightly --prerelease --target "$GITHUB_SHA" \
+              --title "BitChord iOS (version de développement)" \
+              --notes "Dernière version compilée de l'app iOS (SwiftUI), non signée. À installer avec SideStore, AltStore ou Sideloadly."
+          fi
+          gh release upload ios-nightly ../dist/BitChord-unsigned.ipa --clobber
