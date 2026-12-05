@@ -325,7 +325,9 @@ struct ShelfItemButton<Content: View>: View {
 
     var body: some View {
         if let browseId = item.browseId {
-            NavigationLink(value: BrowseRoute(browseId: browseId, title: item.title)) { content() }
+            NavigationLink(value: BrowseRoute(browseId: browseId, title: item.title)) {
+                content().modifier(ZoomSource(route: BrowseRoute(browseId: browseId, title: item.title)))
+            }
                 .buttonStyle(.plain)
                 .contextMenu { PageMenuItems(route: BrowseRoute(browseId: browseId, title: item.title), fromCard: true) }
         } else if let song = item.song {
@@ -366,13 +368,16 @@ extension View {
     /// Album, playlist, artist and mood pages, reachable from any tab.
     func browseDestinations() -> some View {
         navigationDestination(for: BrowseRoute.self) { route in
-            if route.browseId == MoodGenrePlaylistsView.browseId, let params = route.params {
-                MoodGenrePlaylistsView(title: route.title, params: params)
-            } else if route.browseId.hasPrefix(ShelfGridView.routePrefix) {
-                ShelfGridView(title: route.title, items: ShelfGridView.shelf(for: route.browseId)?.items ?? [])
-            } else {
-                BrowseView(route: route)
+            Group {
+                if route.browseId == MoodGenrePlaylistsView.browseId, let params = route.params {
+                    MoodGenrePlaylistsView(title: route.title, params: params)
+                } else if route.browseId.hasPrefix(ShelfGridView.routePrefix) {
+                    ShelfGridView(title: route.title, items: ShelfGridView.shelf(for: route.browseId)?.items ?? [])
+                } else {
+                    BrowseView(route: route)
+                }
             }
+            .modifier(ZoomDestination(route: route))
         }
     }
 }

@@ -39,6 +39,8 @@ enum AppPrefs {
     /// iOS 26 SDK (Package.swift's linker setting); without it iOS draws the
     /// old-style bar with no accessory.
     static let nativeTabBar = "appearance.nativeTabBar"
+    /// A card opening its page grows into it (iOS 18's zoom); on unless turned off.
+    static let zoomTransition = "appearance.zoomTransition"
     static let glassPerformance = "appearance.glassPerformance"
     static let progressiveBlur = "appearance.progressiveBlur"
     static let fullBleedDetailArtwork = "detail.fullBleedArtwork"

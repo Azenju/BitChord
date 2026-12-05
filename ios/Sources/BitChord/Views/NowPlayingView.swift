@@ -619,6 +619,7 @@ struct NowPlayingView: View {
                         .contentShape(Circle())
                 }
                 .glass(Circle(), interactive: true)
+                .accessibilityLabel("Plus d'options")
             }
         }
     }
@@ -737,9 +738,11 @@ struct NowPlayingView: View {
             ZStack {
                 HStack(spacing: 0) {
                     BottomGlyph(systemImage: "quote.bubble", highlighted: panel == .lyrics) { toggle(.lyrics) }
+                        .accessibilityLabel(panel == .lyrics ? "Masquer les paroles" : "Paroles")
                         .offset(x: closeIn)
                     Spacer(minLength: 0)
                     BottomGlyph(systemImage: "list.bullet", highlighted: panel == .queue) { toggle(.queue) }
+                        .accessibilityLabel(panel == .queue ? "Masquer la file d'attente" : "File d'attente")
                         .offset(x: -closeIn)
                 }
                 .padding(.horizontal, edgeInset)
@@ -747,11 +750,17 @@ struct NowPlayingView: View {
                     if panel == .queue {
                         HStack(spacing: 0) {
                             PillSegment(systemImage: "shuffle", highlighted: player.shuffleEnabled) { player.toggleShuffle() }
+                                .accessibilityLabel("Aléatoire")
+                                .accessibilityValue(player.shuffleEnabled ? "activé" : "désactivé")
                             pillDivider
                             PillSegment(systemImage: player.repeatMode == .one ? nil : "repeat", label: player.repeatMode == .one ? "1" : nil,
                                         highlighted: player.repeatMode != .off) { player.cycleRepeat() }
+                                .accessibilityLabel("Répéter")
+                                .accessibilityValue(player.repeatMode == .off ? "non" : player.repeatMode == .one ? "ce titre" : "tout")
                             pillDivider
                             PillSegment(systemImage: "infinity", highlighted: player.autoplay) { player.autoplay.toggle() }
+                                .accessibilityLabel("Lecture automatique")
+                                .accessibilityValue(player.autoplay ? "activée" : "désactivée")
                         }
                         .frame(height: Self.bottomAction)
                         .background(.white.opacity(0.12), in: Capsule())
@@ -768,6 +777,7 @@ struct NowPlayingView: View {
                                         highlighted: party.inParty) {
                                 if party.inParty { partyMembers = true } else { partyPage = true }
                             }
+                            .accessibilityLabel(party.inParty ? "Membres de la session" : "Écouter ensemble")
                         }
                         .frame(height: Self.bottomAction)
                         .background(.white.opacity(0.12), in: Capsule())

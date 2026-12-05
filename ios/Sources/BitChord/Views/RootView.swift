@@ -7,6 +7,11 @@ struct RootView: View {
     @State private var tab: TabID = .home
     @State private var paths: [TabID: NavigationPath] = [:]
     @ObservedObject private var navigator = Navigator.shared
+    /// The cards' and pages' zoom (ZoomTransition.swift).
+    @Namespace private var zoom
+    @AppStorage(AppPrefs.zoomTransition) private var zoomOn = true
+    @AppStorage(AppPrefs.reduceAnimation) private var reduceAnimation = false
+    private var zoomSpace: Namespace.ID? { zoomOn && !reduceAnimation ? zoom : nil }
 
     private func path(_ id: TabID) -> Binding<NavigationPath> {
         Binding(get: { paths[id] ?? NavigationPath() }, set: { paths[id] = $0 })
@@ -118,6 +123,7 @@ struct RootView: View {
 
     private func stack(_ id: TabID) -> some View {
         NavigationStack(path: path(id)) { page(id) }
+            .environment(\.zoomSpace, zoomSpace)
     }
 
     /// The pages under the floating bar (GlassNavBar.kt). The system tab bar
@@ -130,6 +136,7 @@ struct RootView: View {
                 ForEach(Self.tabs) { item in
                     if opened.contains(item.id) {
                         NavigationStack(path: path(item.id)) { page(item.id) }
+                            .environment(\.zoomSpace, zoomSpace)
                             .safeAreaPadding(.bottom, NavBarMetrics.contentInset(hasAccessory: player.current != nil,
                                                                                  safeBottom: safeBottom))
                             .opacity(tab == item.id ? 1 : 0)

@@ -14,9 +14,17 @@ final class PlayerModel: ObservableObject {
     /// Where each source stands for the track playing (LyricsProviderState).
     enum LyricsProviderState { case notFetched, fetching, found, notFound }
 
-    @Published private(set) var queue: [Song] = []
-    @Published private(set) var index = 0
-    @Published private(set) var isPlaying = false
+    @Published private(set) var queue: [Song] = [] { didSet { markPlaying() } }
+    @Published private(set) var index = 0 { didSet { markPlaying() } }
+    @Published private(set) var isPlaying = false { didSet { markPlaying() } }
+
+    /// Tells the list rows, and only them, what they show.
+    private func markPlaying() {
+        let mark = PlayingMark.shared
+        let id = current?.videoId
+        if mark.videoId != id { mark.videoId = id }
+        if mark.playing != isPlaying { mark.playing = isPlaying }
+    }
     @Published private(set) var isLoading = false
     /// Where the song is, in seconds. It moves four times a second, so it
     /// publishes on `PlaybackProgress` rather than on the model: every row
@@ -721,9 +729,7 @@ final class PlayerModel: ObservableObject {
                 self.attach(stream)
             } catch {
                 guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
-                self.isLoading = false
-                let details = ([error.localizedDescription] + self.playbackFailures).joined(separator: "\n")
-                self.errorMessage = "Lecture impossible.\n\(details)"
+                self.failedToPlay(([error.localizedDescription] + self.playbackFailures).joined(separator: "\n"))
             }
         }
     }
@@ -874,14 +880,32 @@ final class PlayerModel: ObservableObject {
                     self.attach(next, resumeAt: resumeAt)
                 } catch {
                     guard !Task.isCancelled, self.current?.videoId == song.videoId else { return }
-                    self.isLoading = false
-                    let details = ([error.localizedDescription] + self.playbackFailures).joined(separator: "\n")
-                    self.errorMessage = "Lecture impossible.\n\(details)"
+                    self.failedToPlay(([error.localizedDescription] + self.playbackFailures).joined(separator: "\n"))
                 }
             }
         } else {
-            isLoading = false
-            errorMessage = "Lecture impossible.\n" + playbackFailures.joined(separator: "\n")
+            failedToPlay(playbackFailures.joined(separator: "\n"))
+        }
+    }
+
+    /// Songs skipped in a row because they would not play. Past three the
+    /// trouble is likely the connection, not the songs: the alert says so.
+    private var unplayableStreak = 0
+
+    /// A song that will not play gives way to the next, with a word, as
+    /// Apple Music does; the alert and its details only when nothing is
+    /// left to go to, the host holds the controls, or several failed in a row.
+    private func failedToPlay(_ details: String) {
+        isLoading = false
+        let somewhereToGo = index + 1 < queue.count || (repeatMode == .all && queue.count > 1) || autoplay
+        let canSkip = applyingParty || !ListenTogether.shared.controlsLocked
+        if somewhereToGo && canSkip && unplayableStreak < 3 {
+            unplayableStreak += 1
+            Navigator.shared.show("Titre illisible, passage au suivant")
+            next()
+        } else {
+            unplayableStreak = 0
+            errorMessage = "Lecture impossible.\n\(details)"
         }
     }
 
@@ -1624,6 +1648,7 @@ final class PlayerModel: ObservableObject {
             Scrobbler.shared.onPaused()
         }
         isPlaying = status != .paused
+        if status == .playing { unplayableStreak = 0 }
         isLoading = status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && errorMessage == nil && current != nil)
         updateNowPlayingInfo()
     }
@@ -1786,6 +1811,17 @@ final class PlayerModel: ObservableObject {
             return .success
         }
     }
+}
+
+/// Which song plays and whether it is playing, for list rows. Watching the
+/// whole model redrew every row on screen at each of its changes (lyrics
+/// in, loading, translation…); this changes only when a row would.
+@MainActor
+final class PlayingMark: ObservableObject {
+    static let shared = PlayingMark()
+    @Published fileprivate(set) var videoId: String?
+    @Published fileprivate(set) var playing = false
+    private init() {}
 }
 
 /// The playhead alone, for the few views that draw it: the scrubber, the

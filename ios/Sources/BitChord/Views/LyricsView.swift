@@ -339,6 +339,7 @@ struct LyricsPanel: View {
                     if settings.autoTranslate { player.translateLyrics() } else { player.clearTranslation() }
                 }
             }
+            .accessibilityLabel(settings.autoTranslate && !player.showingRomanization ? "Masquer la traduction" : "Traduire les paroles")
         }
         .padding(.bottom, 6)
     }

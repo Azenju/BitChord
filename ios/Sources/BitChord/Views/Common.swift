@@ -99,16 +99,17 @@ struct SongRow: View {
     var showMenu = true
     /// A sideways swipe queues the song (SwipeToQueueBox).
     var swipesToQueue = true
-    @EnvironmentObject private var player: PlayerModel
+    /// Only what the row shows of the player: the whole model would redraw it at every change.
+    @ObservedObject private var mark = PlayingMark.shared
 
-    private var isCurrent: Bool { player.current?.videoId == song.videoId }
+    private var isCurrent: Bool { mark.videoId == song.videoId }
 
     var body: some View {
         HStack(spacing: 0) {
             if let number, !showArtwork {
                 ZStack {
                     if isCurrent {
-                        RowPlayingBars(playing: player.isPlaying)
+                        RowPlayingBars(playing: mark.playing)
                     } else {
                         Text("\(number)")
                             .font(Typo.bodyLarge)
@@ -133,7 +134,7 @@ struct SongRow: View {
             }
             Spacer(minLength: 0)
             if isCurrent && showArtwork {
-                RowPlayingBars(playing: player.isPlaying)
+                RowPlayingBars(playing: mark.playing)
                     .padding(.leading, 8)
             }
             if let duration = song.durationText, !duration.isEmpty {
@@ -155,7 +156,7 @@ struct SongRow: View {
         .background(isCurrent ? Theme.primary.opacity(0.14) : .clear)
         .animation(.easeInOut(duration: 0.25), value: isCurrent)
         .contentShape(Rectangle())
-        .swipeToQueue(enabled: swipesToQueue, background: rowBackground) { player.swipeQueue(song) }
+        .swipeToQueue(enabled: swipesToQueue, background: rowBackground) { PlayerModel.shared.swipeQueue(song) }
     }
 }
 

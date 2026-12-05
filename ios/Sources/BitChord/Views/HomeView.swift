@@ -183,6 +183,7 @@ struct HomeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { AccountBadge(size: 30) }
+                    .accessibilityLabel("Compte et réglages")
             }
         }
         .navigationDestination(isPresented: $showMoods) { MoodGridPage() }

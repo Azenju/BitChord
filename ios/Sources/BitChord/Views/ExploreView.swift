@@ -46,6 +46,7 @@ struct ExploreView: View {
                                 .aspectRatio(Self.cardAspect, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
                                 .contentShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+                                .modifier(ZoomSource(route: BrowseRoute(browseId: mood.browseId, params: mood.params, title: mood.title)))
                         }
                         .buttonStyle(.plain)
                     }

@@ -858,6 +858,7 @@ private struct RecentSearchRow: View {
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
             }
+            .accessibilityLabel("Retirer de l'historique")
             .buttonStyle(.plain)
             .accessibilityLabel("Retirer « \(entry.title) » des recherches récentes")
         }

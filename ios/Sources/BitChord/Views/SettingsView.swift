@@ -38,7 +38,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .playback: return [.loudness, .loudnessSpeaker, .crossfade, .skipSilence, .spatialAudio, .equalizer]
         case .content: return [.recommendations, .preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
-        case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .nativeTabBar, .glassPerformance,
+        case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .nativeTabBar, .zoomTransition, .glassPerformance,
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
                                   .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
                                   .lyricsSources, .translationLanguage]
@@ -56,7 +56,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker, crossfade, skipSilence, spatialAudio, equalizer
     case recommendations, preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
-    case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, nativeTabBar, glassPerformance, progressiveBlur
+    case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, nativeTabBar, zoomTransition, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
     case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
     case highPerformance, refreshRate
@@ -90,6 +90,7 @@ enum SettingsRowID: String, Identifiable {
         case .reduceDynamicBlur: return ["Réduire le flou dynamique", "flou", "performance", "verre"]
         case .liquidGlass: return ["Verre liquide", "verre", "flou", "liquid glass"]
         case .nativeTabBar: return ["Barre d'onglets d'iOS", "barre", "onglets", "tab bar", "native", "loupe"]
+        case .zoomTransition: return ["Ouverture en zoom", "zoom", "transition", "animation", "album"]
         case .glassPerformance: return ["Meilleures performances du verre", "verre", "performance", "lag"]
         case .progressiveBlur: return ["Flou progressif", "flou", "barre d'état", "haut"]
         case .fullBleedArtwork: return ["Pochette plein écran", "pochette", "lecteur"]
@@ -351,6 +352,7 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.reduceDynamicBlur) private var reduceDynamicBlur = false
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
     @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
+    @AppStorage(AppPrefs.zoomTransition) private var zoomTransition = true
     @AppStorage(TasteSettings.enabledKey) private var recsEnabled = false
     @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
     @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
@@ -464,6 +466,12 @@ struct SettingsRowView: View {
                 SettingsToggle(icon: "dock.rectangle", title: "Barre d'onglets d'iOS",
                                subtitle: "La barre système d'iOS 26, avec sa loupe et le titre en cours au-dessus. Désactivée, la barre flottante de BitChord la remplace",
                                isOn: $nativeTabBar)
+            }
+        case .zoomTransition:
+            if #available(iOS 18.0, *) {
+                SettingsToggle(icon: "arrow.up.left.and.arrow.down.right", title: "Ouverture en zoom",
+                               subtitle: "Un album, une playlist ou une catégorie s'ouvre en grandissant depuis sa pochette",
+                               isOn: $zoomTransition)
             }
         case .glassPerformance:
             // Each qualifies the glass, so only while it is on.
