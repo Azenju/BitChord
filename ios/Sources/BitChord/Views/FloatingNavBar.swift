@@ -426,6 +426,8 @@ struct GlassNowPlaying: View {
             .contentShape(Capsule())
             .offset(y: lift)
             .onTapGesture { player.showNowPlaying = true }
+            // A long press: the track's menu, album and artist included.
+            .contextMenu { SongMenuItems(song: song) }
             .gesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in

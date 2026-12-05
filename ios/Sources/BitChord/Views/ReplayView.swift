@@ -415,7 +415,7 @@ struct ReplayView: View {
             chart(id: "songs", title: "Meilleures chansons",
                   rows: summary.songs.prefix(Self.chartLength).map {
                       ChartRow(title: $0.song.title, subtitle: $0.song.artist, artworkURL: $0.song.thumbnailURL, ms: $0.ms, plays: $0.plays)
-                  }) { index in
+                  }, songs: summary.songs.prefix(Self.chartLength).map(\.song)) { index in
                 let songs = summary.songs.map(\.song)
                 player.play(songs, startAt: index, source: "Replay")
             }
@@ -426,7 +426,7 @@ struct ReplayView: View {
             chart(id: "albums", title: "Meilleurs albums",
                   rows: summary.albums.prefix(Self.chartLength).map { ChartRow($0) }) { index in
                 let album = summary.albums[index]
-                if let id = album.browseId { Navigator.shared.open(BrowseRoute(browseId: id, title: album.title)) }
+                Navigator.shared.openAlbum(named: album.title, artist: album.subtitle, id: album.browseId)
             }
             if !summary.genres.isEmpty {
                 chart(id: "genres", title: "Meilleurs genres",
@@ -507,7 +507,7 @@ struct ReplayView: View {
 
     @ViewBuilder
     private func chart(id: String, title: String, circular: Bool = false, rows: [ChartRow],
-                       onTap: @escaping (Int) -> Void) -> some View {
+                       songs: [Song] = [], onTap: @escaping (Int) -> Void) -> some View {
         if !rows.isEmpty {
             Text(title)
                 .font(.system(size: 24, weight: .heavy))
@@ -520,6 +520,7 @@ struct ReplayView: View {
                     ReplayChartRow(rank: index + 1, row: row, circular: circular)
                 }
                 .buttonStyle(.plain)
+                .contextMenu { if songs.indices.contains(index) { SongMenuItems(song: songs[index]) } }
             }
             Spacer().frame(height: 20)
         }

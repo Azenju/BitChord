@@ -44,6 +44,18 @@ final class Navigator: ObservableObject {
         }
     }
 
+    /// An album known only by its name (Replay's charts), found by a search.
+    func openAlbum(named title: String, artist: String?, id: String?) {
+        if let id { return open(BrowseRoute(browseId: id, title: title)) }
+        Task {
+            if let found = await TrackLinks.albumNamed(title, artist: artist) {
+                open(BrowseRoute(browseId: found, title: title))
+            } else {
+                show("Album introuvable")
+            }
+        }
+    }
+
     /// An artist's page, by its channel, or found by name when there is none.
     func openArtist(_ name: String, id: String?) {
         if let id { return open(BrowseRoute(browseId: id, title: name)) }

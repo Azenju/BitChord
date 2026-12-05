@@ -49,6 +49,19 @@ enum TrackLinks {
         return (id, hit.album)
     }
 
+    /// The album called `title` (by `artist`, when known): the search hit with
+    /// that very name, else the first album found.
+    static func albumNamed(_ title: String, artist: String?) async -> String? {
+        let wanted = normalizedArtistName(title)
+        let query = [title, artist ?? ""].joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !wanted.isEmpty, let page = try? await InnerTube.shared.searchPage(query, filter: .albums) else { return nil }
+        let albums = page.rows.compactMap { row -> BrowseItem? in
+            guard case .browse(let item) = row, item.browseId.hasPrefix("MPRE") else { return nil }
+            return item
+        }
+        return (albums.first { normalizedArtistName($0.title) == wanted } ?? albums.first)?.browseId
+    }
+
     /// The channel of the artist called `name`: the search hit with that very
     /// name, else the first artist found.
     static func artistChannel(named name: String) async -> String? {
