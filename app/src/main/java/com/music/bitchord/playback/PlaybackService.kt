@@ -3882,6 +3882,45 @@ class PlaybackService : MediaLibraryService() {
         refreshCustomLayouts()
     }
 
+    /** The station [stationSeed] works for, and the seeds whose radio is spent. */
+    private var stationAnchorId: String? = null
+    private val drainedSeeds = HashSet<String>()
+
+    /**
+     * The track the station grew from: the last one at or before the current
+     * one that the listener chose rather than AutoPlay.
+     */
+    private fun stationAnchor(exoPlayer: Player): Song? {
+        var index = exoPlayer.currentMediaItemIndex
+        if (index < 0 || index >= exoPlayer.mediaItemCount) return null
+        while (index > 0 && exoPlayer.getMediaItemAt(index).fromAutoplay) index--
+        return exoPlayer.getMediaItemAt(index).toSong()
+    }
+
+    /**
+     * Which radio tops the station up: the anchor's, then each of the tracks
+     * the station queued after it, in order — all one step from the anchor —
+     * skipping those already spent. Null once every one of them is.
+     */
+    private fun stationSeed(exoPlayer: Player): Song? {
+        var index = exoPlayer.currentMediaItemIndex
+        if (index < 0 || index >= exoPlayer.mediaItemCount) return null
+        while (index > 0 && exoPlayer.getMediaItemAt(index).fromAutoplay) index--
+        val anchor = exoPlayer.getMediaItemAt(index).toSong()
+        if (anchor.videoId != stationAnchorId) {
+            stationAnchorId = anchor.videoId
+            drainedSeeds.clear()
+        }
+        if (anchor.videoId !in drainedSeeds) return anchor
+        for (at in index + 1 until exoPlayer.mediaItemCount) {
+            val item = exoPlayer.getMediaItemAt(at)
+            if (!item.fromAutoplay) break
+            val song = item.toSong()
+            if (song.videoId !in drainedSeeds) return song
+        }
+        return null
+    }
+
     /**
      * Tops the queue back up to [MAX_QUEUED_AUTOPLAY] AutoPlay-suggested tracks
      * ahead of whatever is currently playing. Run on every track change rather
@@ -3922,6 +3961,7 @@ class PlaybackService : MediaLibraryService() {
             // has nothing new left — the songs before it, one further back each
             // time, as the web player's watchdog does.
             var seedBack = 0
+            var anchoredTries = 0
             while (isActive) {
                 val activePlayer = player ?: return@launch
                 val activeParty = ListenTogether.state.value
@@ -3940,23 +3980,31 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     queueSongs
                 }
-                // After three skips the station starts again from where the
-                // listener's taste turned (TasteSession), once.
-                val seedSong = TasteSession.moodSeed ?: if (seedBack == 0) {
+                // The station stays with the track the listener started it
+                // from: its radio first, then that of the tracks it gave, in
+                // their order, never the radio of a radio of a radio, which is
+                // how a Christmas song used to end up somewhere else entirely.
+                // In a party, or once all of those are spent, as it always was:
+                // this track, then the ones before it.
+                val anchored = if (activeParty.inParty) null else stationSeed(activePlayer)
+                val seedSong = anchored ?: if (seedBack == 0) {
                     current
                 } else {
                     val at = activePlayer.currentMediaItemIndex - seedBack
                     if (at >= 0) activePlayer.getMediaItemAt(at).toSong() else current
                 }
+                val anchor = if (activeParty.inParty) null else stationAnchor(activePlayer)
                 val playerQueue = (0 until activePlayer.mediaItemCount).map { activePlayer.getMediaItemAt(it).toSong() }
                 val result = loadAutoplayTracks(
                     existing,
                     seedSong,
                     remaining,
                     taste = TasteSession.request(seedSong, tail = playerQueue.takeLast(2)),
+                    anchor = anchor,
+                    // Once the anchored seeds are spent, a season's station
+                    // may not go silent for want of more of its songs.
+                    strictTheme = anchored != null,
                 )
-                // The mood's new seed is used once; after it, the usual seeds.
-                TasteSession.moodSeed = null
                 val resolved = result.getOrElse {
                     TrackLog.w(
                         "BitChord",
@@ -3973,6 +4021,11 @@ class PlaybackService : MediaLibraryService() {
                     (latestParty.inParty && autoplaySupplierId(latestParty) != latestParty.you?.memberId)
                 ) {
                     return@launch
+                }
+                if (resolved.isEmpty() && result.isSuccess && anchored != null && anchoredTries++ < MAX_ANCHORED_TRIES) {
+                    // This seed's radio has nothing new left: the next one, now.
+                    drainedSeeds += anchored.videoId
+                    continue
                 }
                 if (resolved.isNotEmpty()) {
                     if (latestParty.inParty) {
@@ -4012,6 +4065,7 @@ class PlaybackService : MediaLibraryService() {
                             fresh = fresh,
                             current = current,
                             excluding = queuedNow + sessionSongHistory,
+                            accept = { favourite -> anchor?.let(StationTheme::of)?.matches(favourite) ?: true },
                         )?.let { favourite ->
                             latestPlayer.addMediaItem(favourite.asStationEntry(current).toMediaItem())
                         }
@@ -4042,41 +4096,6 @@ class PlaybackService : MediaLibraryService() {
                 remaining = MAX_QUEUED_AUTOPLAY
             }
         }
-    }
-
-    /**
-     * Three skips in a row (BitChord iOS: changeMood): those artists are set
-     * aside for the session, what AutoPlay had queued goes, and the station
-     * turns to another of the listener's taste groups — or starts again from
-     * the last track heard through. Only where AutoPlay is this phone's own.
-     */
-    private fun changeTasteMood() {
-        val skipped = TasteSession.takeSkips()
-        val exoPlayer = player ?: return
-        val party = ListenTogether.state.value
-        if (party.inParty || !autoplayEnabled(party) || exoPlayer.repeatMode == Player.REPEAT_MODE_ALL) return
-        if (isQueueUndoRestoring(exoPlayer)) return
-        val index = exoPlayer.currentMediaItemIndex
-        if (index < 0 || index + 1 >= exoPlayer.mediaItemCount) return
-        if ((index + 1 until exoPlayer.mediaItemCount).none { exoPlayer.getMediaItemAt(it).fromAutoplay }) return
-        val current = exoPlayer.currentMediaItem?.toSong() ?: return
-        dropAutoplayTracksFromQueue()
-        autoplayLoadJob?.cancel()
-        autoplayLoadJob = null
-        autoplaySeed = null
-        val turn = TasteSession.direction(skipped)
-        if (turn != null) {
-            exoPlayer.addMediaItem(
-                exoPlayer.currentMediaItemIndex + 1,
-                turn.seed.asStationEntry(current).toMediaItem(),
-            )
-        }
-        Toast.makeText(
-            applicationContext,
-            if (turn != null) "On change d'ambiance : ${turn.label}" else "On change d'ambiance",
-            Toast.LENGTH_SHORT,
-        ).show()
-        loadAutoplayForCurrentTrack()
     }
 
     /** Where the sound goes now, for the listening moment. */
@@ -4497,14 +4516,16 @@ class PlaybackService : MediaLibraryService() {
     ) {
         val exoPlayer = player ?: return
         // "Recommandations personnalisées": the track that stops is judged as it
-        // stops — heard through, or skipped. Three skips running turn the station.
+        // stops — heard through, or skipped. Skips are learned, but the station
+        // keeps to the mood of the track it started from (Julien: no turning
+        // to another mood), so three skips running only start the count again.
         if (TasteSession.conclude(
                 next = mediaItem?.toSong(),
                 previousEnded = previousEnded,
                 repeated = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
             )
         ) {
-            scope.launch { changeTasteMood() }
+            TasteSession.takeSkips()
         }
         syncBoundedContextCursor(exoPlayer, mediaItem)
         if (boundedContextWindow != null && !ListenTogether.state.value.inParty) {
@@ -10979,6 +11000,8 @@ class PlaybackService : MediaLibraryService() {
 
         /** One quick fresh request first; then the watchdog below. */
         const val MAX_AUTOPLAY_EMPTY_REFRESHES = 1
+        /** Spent seeds passed over in one top-up before it gives up on the anchored station. */
+        const val MAX_ANCHORED_TRIES = 4
 
         /**
          * With nothing after the playing song, AutoPlay asks again this often

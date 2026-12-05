@@ -108,13 +108,27 @@ suspend fun loadAutoplayTracks(
      * leaves YouTube Music's own order, as it always was.
      */
     taste: TasteRequest? = null,
+    /**
+     * The track the station started from. A seasonal one ([StationTheme]: a
+     * Christmas song) keeps the station to its season. [strictTheme] leaves
+     * nothing rather than anything else; otherwise, when a radio has no track
+     * of the season at all, it is taken as it comes.
+     */
+    anchor: Song? = null,
+    strictTheme: Boolean = true,
 ): Result<List<Song>> {
     val seed = youtubeSeedFor(seedSong) ?: return Result.success(emptyList())
     // A music video plays on with music videos, as YouTube Music does — unless
     // they would only be converted again, when the station's songs are the answer.
     val videos = seedSong.isVideo && seed == seedSong.videoId && !MusicOnlyPlayback.isActive()
     val radio = YtMusicRepository.radio(seed, preferVideo = videos).getOrElse { return Result.failure(it) }
-    val related = if (taste != null) TasteProfile.shared.rerank(radio, taste) else radio
+    val theme = anchor?.let { StationTheme.of(it) }
+    val seasonal = if (theme == null) {
+        radio
+    } else {
+        radio.filter { theme.matches(it) }.takeIf { it.isNotEmpty() || strictTheme } ?: radio
+    }
+    val related = if (taste != null) TasteProfile.shared.rerank(seasonal, taste) else seasonal
     val extra = QueueBuilder.extend(existing, related, limit, preferVideos = videos)
     if (extra.isEmpty()) return Result.success(emptyList())
 

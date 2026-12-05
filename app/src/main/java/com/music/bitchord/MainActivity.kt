@@ -231,6 +231,7 @@ import com.music.bitchord.playback.loadAutoplayTracks
 import com.music.bitchord.playback.TasteSession
 import com.music.bitchord.ui.taste.FavouriteArtistsScreen
 import com.music.bitchord.ui.taste.DailyMixModel
+import com.music.bitchord.playback.StationTheme
 import com.music.bitchord.ui.taste.DailyMixShelf
 import com.music.bitchord.data.taste.DailyMix
 import com.music.bitchord.ui.taste.RecommendationsScreen
@@ -1746,6 +1747,9 @@ private fun BitChordApp(
                     seedSong = seed,
                     limit = INITIAL_RADIO_TRACKS,
                     taste = TasteSession.request(seed, tail = listOf(seed)),
+                    // A Christmas song's station keeps to Christmas songs.
+                    anchor = seed,
+                    strictTheme = false,
                 ).getOrElse {
                     if (request == playRequestGeneration) {
                         Toast.makeText(context, R.string.couldnt_load_tracks, Toast.LENGTH_SHORT).show()
@@ -1763,6 +1767,7 @@ private fun BitChordApp(
                     batch = station,
                     current = seed,
                     excluding = player.queue,
+                    accept = { favourite -> StationTheme.of(seed)?.matches(favourite) ?: true },
                 ).map { if (it.queueTier == QueueTier.AUTOPLAY) it else it.asStationEntry(seed) }
                 val activeController = controller
                 val activeManualQueue = (0 until activeController.mediaItemCount)

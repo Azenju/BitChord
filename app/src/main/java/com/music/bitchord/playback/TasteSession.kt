@@ -171,11 +171,16 @@ object TasteSession {
 
     /** A first batch with a favourite every few tracks (the explicit station). */
     @Synchronized
-    fun withFavourites(batch: List<Song>, current: Song?, excluding: List<Song>): List<Song> {
+    fun withFavourites(
+        batch: List<Song>,
+        current: Song?,
+        excluding: List<Song>,
+        accept: (Song) -> Boolean = { true },
+    ): List<Song> {
         val interval = TasteRanker.favouriteInterval(TasteSettings.discovery) ?: return batch
         if (!learning || batch.size < interval) return batch
         val picks = favourites(batch, current, excluding)
-            .filter { pick -> batch.none { QueueBuilder.isSameRecording(it, pick) } }
+            .filter { pick -> accept(pick) && batch.none { QueueBuilder.isSameRecording(it, pick) } }
             .toMutableList()
         if (picks.isEmpty()) return batch
         val out = ArrayList<Song>()
@@ -200,12 +205,18 @@ object TasteSession {
 
     /** AutoPlay's top-ups, a track or two at a time: a favourite once enough station tracks have gone by. */
     @Synchronized
-    fun favouriteForTopUp(fresh: List<Song>, current: Song?, excluding: List<Song>): Song? {
+    fun favouriteForTopUp(
+        fresh: List<Song>,
+        current: Song?,
+        excluding: List<Song>,
+        accept: (Song) -> Boolean = { true },
+    ): Song? {
         val interval = TasteRanker.favouriteInterval(TasteSettings.discovery) ?: return null
         if (!learning || fresh.isEmpty()) return null
         sinceFavourite += fresh.size
         if (sinceFavourite < interval) return null
-        val pick = favourites(fresh, current, excluding).firstOrNull { !sameArtist(fresh.last(), it) } ?: return null
+        val pick = favourites(fresh, current, excluding)
+            .firstOrNull { accept(it) && !sameArtist(fresh.last(), it) } ?: return null
         sinceFavourite = 0
         TasteProfile.shared.noteReason(FAVOURITE_REASON, pick.videoId)
         return pick

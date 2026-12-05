@@ -234,13 +234,17 @@ class TasteRanker(
             ) {
                 fit += 1
             }
+            // Only one close to the station: its artists, their genre, or
+            // artists linked to them. Loved at this hour is a bonus, never a
+            // reason on its own, or a favourite from another mood slipped in
+            // every few tracks (Julien, Android: the station must keep its mood).
+            if (fit <= 0) continue
             if (context != null) {
                 val moment = keys.mapNotNull {
                     state.contextArtists["${context.key}#$it"]?.value(now, TasteDecay.CONTEXT)
                 }.maxOrNull() ?: 0.0
                 if (moment > 1) fit += 1
             }
-            if (fit <= 0) continue
             scored += song to fit * 2 + soft(value, 4.0)
         }
         return scored.sortedByDescending { it.second }.map { it.first }
