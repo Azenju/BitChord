@@ -118,6 +118,9 @@ jobs:
           for f in BitChord-paysage-arm64.apk BitChord-paysage-universal.apk key-export.jks.enc key-export.pass.enc; do
             gh release delete-asset android-paysage "$f" -y 2>/dev/null || true
           done
+          # The update window shows these notes as "what's new": they come from
+          # docs/NOUVEAUTES_PAYSAGE.md, rewritten with each version's changes.
+          { cat docs/NOUVEAUTES_PAYSAGE.md; printf '\nVersion %s-p%s.\n' "$VERSION" "$BUILD"; } > notes.md
           gh release edit android-paysage --target "$GITHUB_SHA" \
             --title "BitChord $VERSION-p$BUILD" \
-            --notes "Paroles en grand quand le téléphone est à l'horizontale. Version $VERSION-p$BUILD."
+            --notes-file notes.md
