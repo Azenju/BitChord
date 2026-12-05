@@ -1042,7 +1042,7 @@ private struct HeroArtwork: View {
                 if case .success(let hd) = phase { hd.resizable().scaledToFill() } else { Color.clear }
             }
         }
-        .animation(.easeInOut(duration: 0.45), value: picture.map(ObjectIdentifier.init))
+        .animation(.easeInOut(duration: 0.45), value: picture.map { ObjectIdentifier($0) })
         .onAppear { if let image { kept = image } }
         .onChange(of: image) { _, new in if let new { kept = new } }
         .clipped()

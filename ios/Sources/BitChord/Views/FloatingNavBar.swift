@@ -379,7 +379,8 @@ struct GlassNowPlaying: View {
                 .offset(x: slide)
                 .opacity(1 - Double(min(abs(slide) / Self.slideOut, 1)) * 0.85)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .clipped()
+                // Cut at the sides only, so the sleeve's landing bounce keeps its corners.
+                .mask { Rectangle().padding(.vertical, -12).padding(.leading, -8) }
                 Group {
                     if player.isLoading {
                         ProgressView()
