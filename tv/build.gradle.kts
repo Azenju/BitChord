@@ -111,6 +111,8 @@ android {
         // the updater installs the TV app here, never the phone app. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChordTV-\"")
+        // Shared app code reads it (the landscape build's update check); the TV build has none.
+        buildConfigField("int", "PAYSAGE_BUILD", "0")
     }
 
     splits {

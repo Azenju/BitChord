@@ -1,6 +1,5 @@
 package com.music.bitchord.ui.taste
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -242,6 +242,7 @@ fun RecommendationsScreen(
 }
 
 /** "Découverte": how far the radio strays from the known artists, Familier … Découverte. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiscoveryRow(discovery: Float) {
     val colors = SliderDefaults.colors(
@@ -716,7 +717,7 @@ private fun ArtistBubble(artist: ArtistChoice, picked: Boolean, loading: Boolean
                     Box(Modifier.fillMaxSize().border(3.dp, primary, CircleShape))
                 }
             }
-            AnimatedVisibility(visible = picked, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+            androidx.compose.animation.AnimatedVisibility(visible = picked, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                 Box(
                     Modifier
                         .size(26.dp)

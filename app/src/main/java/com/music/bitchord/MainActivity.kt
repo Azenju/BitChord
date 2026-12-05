@@ -1863,7 +1863,7 @@ private fun BitChordApp(
                 context = TasteSession.listeningContext(),
                 onReady = { songs ->
                     val activeController = controller
-                    if (request == playRequestGeneration && activeController != null) {
+                    if (request == playRequestGeneration && activeController != null) scope.launch {
                         val station = songs.map {
                             it.copy(
                                 radioName = mix.title,
