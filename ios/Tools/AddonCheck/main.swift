@@ -756,22 +756,22 @@ let station = [
     hatedSong,
     Song(videoId: "s3", title: "Deep Cut", artist: "Loved Band", durationText: "3:00"),
 ]
-let familiarRanker = TasteRanker(state: tasteProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0)
+let familiarRanker = TasteRanker(state: tasteProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0, random: { 1 })
 let familiarOrder = familiarRanker.rank(station).map(\.song.videoId)
 check(!familiarOrder.contains("hate1"), "taste: a track turned down leaves the station")
 check(familiarOrder.first == "s3", "taste: familiar leans on the artists the listener loves")
 check(familiarOrder.last == "s2", "taste: a disliked artist sinks")
-let discoveryOrder = TasteRanker(state: tasteProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 1)
+let discoveryOrder = TasteRanker(state: tasteProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 1, random: { 1 })
     .rank(station).map(\.song.videoId)
 check(discoveryOrder.first == "s1", "taste: discovery leans on artists never heard")
 
 let recentProfile = TasteProfile(file: nil)
 recentProfile.record(.completed, song: station[0], now: tasteNow.addingTimeInterval(-3600))
-let recentOrder = TasteRanker(state: recentProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let recentOrder = TasteRanker(state: recentProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
     .rank([station[0], Song(videoId: "n1", title: "New", artist: "Newcomer", durationText: "3:00")]).map(\.song.videoId)
 check(recentOrder.first == "n1", "taste: a track heard an hour ago waits")
 
-let spread = TasteRanker(state: TasteState(), now: 0, context: nil, discovery: 0.3).rank([
+let spread = TasteRanker(state: TasteState(), now: 0, context: nil, discovery: 0.3, random: { 1 }).rank([
     Song(videoId: "a1", title: "A1", artist: "Alpha", durationText: "3:00"),
     Song(videoId: "a2", title: "A2", artist: "Alpha", durationText: "3:00"),
     Song(videoId: "b1", title: "B1", artist: "Beta", durationText: "3:00"),
@@ -780,7 +780,7 @@ check(spread == ["a1", "b1", "a2"], "taste: one artist does not play twice runni
 
 var blockState = TasteState()
 blockState.blockedArtists["stranger"] = "Stranger"
-check(TasteRanker(state: blockState, now: 0, context: nil, discovery: 0.3).isFiltered(station[0]),
+check(TasteRanker(state: blockState, now: 0, context: nil, discovery: 0.3, random: { 1 }).isFiltered(station[0]),
       "taste: a blocked artist is never offered")
 
 let evening = ListeningContext.at(Date(timeIntervalSince1970: 0), route: .headphones,
@@ -815,7 +815,7 @@ check(seedProfile.snapshot().seeded == true && seedProfile.snapshot().songs.isEm
 
 let favProfile = TasteProfile(file: nil)
 favProfile.seedIfNeeded(liked: [starred], played: [(song: mostPlayed, plays: 12)], genres: { _ in [] }, now: tasteNow)
-let favRanker = TasteRanker(state: favProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let favRanker = TasteRanker(state: favProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
 let favStation = [Song(videoId: "r1", title: "Radio Track", artist: "Fav Artist", durationText: "3:00")]
 let favPicks = favRanker.favourites([starred, mostPlayed, lovedSong], near: favStation, excluding: [])
 check(favPicks.map(\.videoId) == ["top1", "star1"], "taste favourites: by the station's artists, best loved first")
@@ -824,7 +824,7 @@ check(favRanker.favourites([starred], near: [station[0]], excluding: []).isEmpty
 check(favRanker.favourites([starred, mostPlayed], near: favStation, excluding: [mostPlayed]).map(\.videoId) == ["star1"],
       "taste favourites: never one already queued")
 favProfile.record(.completed, song: starred, now: tasteNow.addingTimeInterval(-3600))
-let favAfter = TasteRanker(state: favProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let favAfter = TasteRanker(state: favProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
 check(!favAfter.favourites([starred], near: favStation, excluding: []).contains { $0.videoId == "star1" },
       "taste favourites: not one heard an hour ago")
 check(TasteRanker.favouriteInterval(discovery: 0) == 4 && TasteRanker.favouriteInterval(discovery: 0.3) == 6
@@ -838,7 +838,7 @@ let pickStation = [
     Song(videoId: "u2", title: "Unknown Two", artist: "Someone Else", durationText: "3:00"),
     Song(videoId: "p1", title: "Picked Song", artist: "Picked Star", durationText: "3:00"),
 ]
-let pickOrder = TasteRanker(state: pickProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let pickOrder = TasteRanker(state: pickProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
     .rank(pickStation).map(\.song.videoId)
 check(pickOrder.first == "p1", "taste picks: an artist picked by hand leads the station")
 check(pickProfile.chosenArtists.map(\.name) == ["Picked Star"], "taste picks: kept by name")
@@ -848,7 +848,7 @@ check(pickProfile.chosenArtists.isEmpty, "taste picks: let go")
 let nearProfile = TasteProfile(file: nil)
 nearProfile.choose(ChosenArtist(name: "Picked Star", browseId: nil, thumbnailURL: nil), true)
 nearProfile.linkArtists("Picked Star", to: ["Someone Else"], now: tasteNow)
-let nearRanker = TasteRanker(state: nearProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3)
+let nearRanker = TasteRanker(state: nearProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
 let nearStation = [pickStation[0], pickStation[1]] + (3...6).map {
     Song(videoId: "f\($0)", title: "Filler \($0)", artist: "Filler \($0)", durationText: "3:00")
 }
@@ -866,6 +866,117 @@ let weakLink = stationProfile.snapshot().links?[TasteProfile.linkKey("seed artis
 stationProfile.record(.completed, song: pickStation[0], now: tasteNow)
 let strongLink = stationProfile.snapshot().links?[TasteProfile.linkKey("seed artist", "somebody")]?.score ?? 0
 check(weakLink > 0 && strongLink > weakLink + 0.5, "taste neighbours: a station links a little, a full listen confirms it")
+
+// Taste, further: no artist twice running, the moment, the weekly figure,
+// heard-together likeness, learned exploration, fresh and ignored tracks,
+// Home's order, the daily mixes and a change of direction
+let alphaSong = Song(videoId: "al1", title: "Alpha One", artist: "Alpha", durationText: "3:00")
+let tailOrder = TasteRanker(state: TasteState(), now: 0, context: nil, discovery: 0.3, recent: [alphaSong], random: { 1 })
+    .rank([Song(videoId: "al2", title: "Alpha Two", artist: "Alpha", durationText: "3:00"),
+           Song(videoId: "be1", title: "Beta One", artist: "Beta", durationText: "3:00")]).map(\.song.videoId)
+check(tailOrder == ["be1", "al2"], "taste more: a batch does not open on the artist the queue ends with")
+
+let carMoment = ListeningContext(hour: 15, weekend: true, route: .car)
+let lateMoment = ListeningContext(hour: 23, weekend: false, route: .speaker)
+check(MomentMood.of(carMoment) == .lively && MomentMood.of(lateMoment) == .calm
+      && MomentMood.of(ListeningContext(hour: 15, weekend: true, route: .speaker)) == .neutral,
+      "taste more: the road is lively, late at night calm")
+check(MomentMood.energy(title: "Piano Ballad (Acoustic)", genres: []) < 0
+      && MomentMood.energy(title: "Club Remix", genres: ["house"]) > 0
+      && MomentMood.energy(title: "Song", genres: []) == 0, "taste more: energy guessed from genres and title")
+let calmTrack = Song(videoId: "calm", title: "Night Piano", artist: "Quiet One", durationText: "3:00")
+let loudTrack = Song(videoId: "loud", title: "Club Remix", artist: "Loud One", durationText: "3:00")
+let plainTrack = Song(videoId: "plain", title: "Song", artist: "Plain One", durationText: "3:00")
+let lateOrder = TasteRanker(state: TasteState(), now: 0, context: lateMoment, discovery: 0, random: { 1 })
+    .rank([loudTrack, calmTrack, plainTrack]).map(\.song.videoId)
+let roadOrder = TasteRanker(state: TasteState(), now: 0, context: carMoment, discovery: 0, random: { 1 })
+    .rank([calmTrack, loudTrack, plainTrack]).map(\.song.videoId)
+check(lateOrder.first == "calm" && roadOrder.first == "loud", "taste more: the station leans with the moment")
+
+let weekProfile = TasteProfile(file: nil)
+let weekStation = [Song(videoId: "w1", title: "W1", artist: "Wa", durationText: "3:00"),
+                   Song(videoId: "w2", title: "W2", artist: "Wb", durationText: "3:00")]
+_ = weekProfile.rerank(weekStation, TasteRequest(), now: tasteNow)
+weekProfile.record(.completed, song: weekStation[0], now: tasteNow)
+weekProfile.record(.skippedEarly, song: weekStation[1], now: tasteNow)
+weekProfile.record(.completed, song: lovedSong, now: tasteNow)
+let thisWeek = weekProfile.weeklyStats(4, now: tasteNow)
+check(thisWeek.count == 4 && thisWeek.last?.stat == WeekStat(completed: 1, skipped: 1)
+      && thisWeek.last?.week == TasteProfile.weekKey(tasteNow), "taste more: only the algorithm's picks count in the week")
+check(WeekStat(completed: 3, skipped: 1).rate == nil && WeekStat(completed: 4, skipped: 1).rate == 0.8,
+      "taste more: a week says something from five tracks")
+
+let coProfile = TasteProfile(file: nil)
+func coSong(_ artist: String, _ n: Int) -> Song { Song(videoId: "\(artist)\(n)", title: "T\(n)", artist: artist, durationText: "3:00") }
+coProfile.recordSequence([coSong("Ana", 1), coSong("Bo", 1), coSong("Ana", 2), coSong("Bo", 2), coSong("Cy", 1)])
+coProfile.recordSequence([coSong("Dee", 1), coSong("Eli", 1)])
+let coRanker = TasteRanker(state: coProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
+check(coRanker.likeness("ana", "bo") > 0.5 && coRanker.likeness("ana", "bo") > coRanker.likeness("ana", "eli")
+      && abs(coRanker.likeness("ana", "bo") - coRanker.likeness("bo", "ana")) < 1e-9,
+      "taste more: artists heard together are alike, both ways")
+
+var betaStat = BetaStat()
+for _ in 0..<200 { betaStat.record(true) }
+check(betaStat.a + betaStat.b <= 60.001 && betaStat.mean > 0.9, "taste more: a success rate kept to recent trials")
+var exploreState = TasteState()
+exploreState.artists["known star"] = { var a = Affinity(); a.add(5, at: 0, halfLife: TasteDecay.artist); return a }()
+let explored = TasteRanker(state: exploreState, now: 0, context: nil, discovery: 1, random: { 0 })
+    .rank([Song(videoId: "k1", title: "K", artist: "Known Star", durationText: "3:00"),
+           Song(videoId: "n9", title: "N", artist: "Nobody Yet", durationText: "3:00")])
+check(explored.first?.song.videoId == "n9" && explored.first?.reason.hasPrefix(TasteRanker.discoveryReason) == true,
+      "taste more: an exploring slot goes to an artist never heard")
+check(TasteRanker(state: exploreState, now: 0, context: nil, discovery: 0, random: { 0 }).exploreRate == 0,
+      "taste more: no exploring at the familiar end")
+var goodLuck = TasteState(); goodLuck.exploration = BetaStat(a: 40, b: 5)
+var badLuck = TasteState(); badLuck.exploration = BetaStat(a: 5, b: 40)
+check(TasteRanker(state: goodLuck, now: 0, context: nil, discovery: 0.5, random: { 0.5 }).exploreRate
+      > TasteRanker(state: badLuck, now: 0, context: nil, discovery: 0.5, random: { 0.5 }).exploreRate,
+      "taste more: discoveries that land make it explore more")
+
+let freshScore = TasteRanker(state: exploreState, now: 0, context: nil, discovery: 0.3, random: { 1 })
+    .score(Song(videoId: "new", title: "New One", artist: "Known Star", durationText: "3:00"), position: 0, count: 1)
+check(freshScore.reason == "Du nouveau de Known Star, que vous aimez", "taste more: something new from a loved artist")
+
+let ignoredProfile = TasteProfile(file: nil)
+let ignoredTrack = Song(videoId: "ig", title: "Ignored", artist: "Somebody Else", durationText: "3:00")
+for day in 0..<4 { _ = ignoredProfile.rerank([ignoredTrack], TasteRequest(), now: tasteNow.addingTimeInterval(Double(day) * tasteDay)) }
+let ignoredRanker = TasteRanker(state: ignoredProfile.snapshot(), now: tasteNow.timeIntervalSince1970 + 4 * tasteDay,
+                                context: nil, discovery: 0.3, random: { 1 })
+check(ignoredRanker.score(ignoredTrack, position: 0, count: 1).score
+      < ignoredRanker.score(Song(videoId: "other", title: "Other", artist: "Somebody Else", durationText: "3:00"), position: 0, count: 1).score,
+      "taste more: offered time and again and never played, it sinks")
+
+let shelfOrder = TasteRanker(state: exploreState, now: 0, context: nil, discovery: 0.3, random: { 1 }).ordered([
+    HomeShelf(title: "Lead", strapline: nil, items: [ShelfItem(title: "x", subtitle: "Nobody")], isList: false),
+    HomeShelf(title: "Plain", strapline: nil, items: [ShelfItem(title: "y", subtitle: "Nobody")], isList: false),
+    HomeShelf(title: "Loved", strapline: nil, items: [ShelfItem(title: "z", subtitle: "Album • Known Star • 2020")], isList: false),
+], keepFirst: true).map(\.title)
+check(shelfOrder == ["Lead", "Loved", "Plain"], "taste more: Home's shelves in the listener's order, the lead kept")
+
+let mixProfile = TasteProfile(file: nil)
+let groupA = (1...3).map { Song(videoId: "ma\($0)", title: "A\($0)", artist: "Rock Hero", durationText: "3:00") }
+let groupB = (1...3).map { Song(videoId: "mb\($0)", title: "B\($0)", artist: "Jazz Queen", durationText: "3:00") }
+_ = mixProfile.seedIfNeeded(liked: groupA + groupB, played: [], genres: { _ in [] }, now: tasteNow)
+let mixRanker = TasteRanker(state: mixProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 0.9 })
+let twoMixes = mixRanker.dailyMixes(pool: groupA + groupB)
+check(twoMixes.count == 2 && twoMixes.allSatisfy { $0.familiar.count == 3 }, "taste mixes: one mix per taste group")
+mixProfile.linkArtists("Rock Hero", to: ["Jazz Queen"], amount: 3, now: tasteNow)
+let joined = TasteRanker(state: mixProfile.snapshot(), now: tasteNow.timeIntervalSince1970, context: nil, discovery: 0.3, random: { 1 })
+    .dailyMixes(pool: groupA + groupB)
+check(joined.count == 1 && joined[0].keys.count == 2, "taste mixes: related artists share a mix")
+let mixRadio = (1...6).map { Song(videoId: "mr\($0)", title: "R\($0)", artist: "Other \($0)", durationText: "3:00") }
+let rockMix = twoMixes.first(where: { $0.keys.contains("rock hero") })
+    ?? DailyMix(number: 0, artists: [], keys: [], familiar: [], artworkURLs: [])
+let mixList = mixRanker.mixTracks(rockMix, radio: mixRadio, day: 3)
+let backToBack = zip(mixList, mixList.dropFirst()).contains { a, b in
+    !Set(TasteProfile.artistKeys(a)).isDisjoint(with: TasteProfile.artistKeys(b))
+}
+check(mixList.count >= 6 && !backToBack, "taste mixes: spread out, never one artist twice running while others are left")
+check(mixList == mixRanker.mixTracks(rockMix, radio: mixRadio, day: 3), "taste mixes: the same all day")
+
+let turn = mixRanker.newDirection(pool: groupA + groupB, skipped: [groupA[0], groupA[1], groupA[2]])
+check(turn.map { TasteProfile.artistKeys($0.seed) } == ["jazz queen"] && turn?.avoid.contains("rock hero") == true,
+      "taste mixes: three skips turn the station to another taste group")
 
 // Player links: the album and the artist's channel, filled in from the watch queue
 let bare = Song(videoId: "vid1", title: "Blinding Lights", artist: "The Weeknd", durationText: "3:20")

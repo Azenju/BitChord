@@ -206,7 +206,7 @@ final class PlayerModel: ObservableObject {
         radioRequest += 1
         let request = radioRequest
         let musicOnly = musicOnlyActive
-        let taste = tasteRequest(seed: song)
+        let taste = tasteRequest(seed: song, tail: [song])
         Task { [weak self] in
             let related = (try? await Self.loadAutoplayTracks(existing: [song], seedSong: song,
                                                                limit: Self.initialRadioTracks, musicOnly: musicOnly,
@@ -987,7 +987,7 @@ final class PlayerModel: ObservableObject {
         TasteProfile.shared.learn(signal, song: song, context: signal.isListening ? listeningContext : nil)
     }
 
-    private var listeningContext: ListeningContext {
+    var listeningContext: ListeningContext {
         ListeningContext.at(Date(), route: Self.currentRoute())
     }
 
@@ -1002,9 +1002,20 @@ final class PlayerModel: ObservableObject {
     }
 
     /// What the station is asked for, while the option is on.
-    private func tasteRequest(seed: Song) -> TasteRequest? {
+    /// `tail`: what the batch will follow (the queue's end unless said).
+    private func tasteRequest(seed: Song, tail: [Song]? = nil) -> TasteRequest? {
         guard learning else { return nil }
-        return TasteRequest(context: listeningContext, avoidArtists: moodAvoid, seedTitle: seed.title, seedArtist: seed.artist)
+        return TasteRequest(context: listeningContext, avoidArtists: moodAvoid, seedTitle: seed.title, seedArtist: seed.artist,
+                            recent: tail ?? Array(queue.suffix(2)))
+    }
+
+    /// Where the favourites, the mixes and a change of direction are drawn from.
+    var tastePool: [Song] { LibraryStore.shared.liked + replayTop }
+
+    /// Whether two tracks share an artist: never back to back.
+    private static func sameArtist(_ a: Song?, _ b: Song?) -> Bool {
+        guard let a, let b else { return false }
+        return !Set(TasteProfile.artistKeys(a)).isDisjoint(with: TasteProfile.artistKeys(b))
     }
 
     /// The track that stops, judged as it stops: heard through, or skipped
@@ -1063,6 +1074,20 @@ final class PlayerModel: ObservableObject {
         autoplayTask?.cancel()
         autoplayTask = nil
         autoplaySeed = nil
+        // A real turn: another of the listener's taste groups, picked by a
+        // draw on how each has fared (TasteRanker.newDirection).
+        let ranker = TasteRanker(state: TasteProfile.shared.snapshot(), now: Date().timeIntervalSince1970,
+                                 context: listeningContext, discovery: TasteSettings.discovery,
+                                 avoidArtists: moodAvoid, genres: { ArtistFacts.shared.genres(for: $0) })
+        if learning, let turn = ranker.newDirection(pool: tastePool, skipped: skipped) {
+            moodAvoid.formUnion(turn.avoid)
+            moodSeed = turn.seed
+            TasteProfile.shared.noteReason("Nouvelle direction : \(turn.label)", for: turn.seed.videoId)
+            queue.insert(turn.seed, at: index + 1)
+            autoplayIds.insert(turn.seed.videoId)
+            Navigator.shared.show("On change d'ambiance : \(turn.label)")
+            return
+        }
         // From the last track heard through, not from one of those skipped.
         if let lastCompleted, !skipped.contains(where: { QueueBuilder.isSameRecording($0, lastCompleted) }) {
             moodSeed = lastCompleted
@@ -1084,7 +1109,7 @@ final class PlayerModel: ObservableObject {
         let ranker = TasteRanker(state: TasteProfile.shared.snapshot(), now: Date().timeIntervalSince1970,
                                  context: listeningContext, discovery: TasteSettings.discovery,
                                  avoidArtists: moodAvoid, genres: { ArtistFacts.shared.genres(for: $0) })
-        return ranker.favourites(LibraryStore.shared.liked + replayTop, near: station + [current].compactMap { $0 },
+        return ranker.favourites(tastePool, near: station + [current].compactMap { $0 },
                                  excluding: queue + sessionSongHistory)
     }
 
@@ -1097,12 +1122,17 @@ final class PlayerModel: ObservableObject {
         var picks = favourites(near: batch).filter { pick in !batch.contains { QueueBuilder.isSameRecording($0, pick) } }
         guard !picks.isEmpty else { return batch }
         var out: [Song] = []
+        var due = false
         for (i, song) in batch.enumerated() {
             out.append(song)
-            if (i + 1) % interval == 0, !picks.isEmpty {
-                let pick = picks.removeFirst()
+            if (i + 1) % interval == 0 { due = true }
+            // Slipped in where neither neighbour is by its artist, else at the next gap.
+            let next = i + 1 < batch.count ? batch[i + 1] : nil
+            if due, let index = picks.firstIndex(where: { !Self.sameArtist(song, $0) && !Self.sameArtist(next, $0) }) {
+                let pick = picks.remove(at: index)
                 TasteProfile.shared.noteReason(Self.favouriteReason, for: pick.videoId)
                 out.append(pick)
+                due = false
             }
         }
         return out
@@ -1114,7 +1144,8 @@ final class PlayerModel: ObservableObject {
         guard let interval = TasteRanker.favouriteInterval(discovery: TasteSettings.discovery), learning,
               !fresh.isEmpty else { return nil }
         sinceFavourite += fresh.count
-        guard sinceFavourite >= interval, let pick = favourites(near: fresh).first else { return nil }
+        guard sinceFavourite >= interval,
+              let pick = favourites(near: fresh).first(where: { !Self.sameArtist(fresh.last, $0) }) else { return nil }
         sinceFavourite = 0
         TasteProfile.shared.noteReason(Self.favouriteReason, for: pick.videoId)
         return pick

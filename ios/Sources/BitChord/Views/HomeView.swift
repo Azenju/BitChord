@@ -44,7 +44,8 @@ final class HomeFeedModel: ObservableObject {
                     let feed = try await InnerTube.shared.homeFeed()
                     guard current == self.generation else { return }
                     self.continuation = feed.continuation
-                    self.publish(feed.shelves)
+                    // YouTube's lead shelf stays first; the rest in the listener's order.
+                    self.publish(TasteProfile.shared.orderShelves(feed.shelves, keepFirst: true))
                 } catch {
                     guard current == self.generation else { return }
                     if case .success = self.state { return }
@@ -63,7 +64,7 @@ final class HomeFeedModel: ObservableObject {
                 group.addTask { @MainActor in
                     guard let shelves = try? await InnerTube.shared.homeSupplement(browseId),
                           current == self.generation else { return }
-                    self.publish(shelves)
+                    self.publish(TasteProfile.shared.orderShelves(shelves, keepFirst: false))
                 }
             }
         }
@@ -77,7 +78,8 @@ final class HomeFeedModel: ObservableObject {
         if let feed = try? await InnerTube.shared.homeFeed(), current == generation {
             continuation = feed.continuation
             seenTitles = []
-            let shelves = feed.shelves.withoutRepeats(of: []).filter { seenTitles.insert($0.title.lowercased()).inserted }
+            let shelves = TasteProfile.shared.orderShelves(feed.shelves, keepFirst: true)
+                .withoutRepeats(of: []).filter { seenTitles.insert($0.title.lowercased()).inserted }
             if !shelves.isEmpty { state = .success(shelves) }
         }
         if let shelf = await recent, current == generation { publish([shelf], prepend: true) }
@@ -105,7 +107,9 @@ final class HomeFeedModel: ObservableObject {
         Task {
             if let feed = try? await InnerTube.shared.moreHome(token), current == generation {
                 let existing = shelves
-                let added = feed.shelves.withoutRepeats(of: existing)
+                // Each new page in the listener's order, below what is already up.
+                let added = TasteProfile.shared.orderShelves(feed.shelves, keepFirst: false)
+                    .withoutRepeats(of: existing)
                     .filter { seenTitles.insert($0.title.lowercased()).inserted }
                 continuation = added.isEmpty ? nil : feed.continuation
                 if !added.isEmpty { state = .success(existing + added) }
@@ -130,6 +134,7 @@ struct HomeView: View {
     @AppStorage(AppPrefs.hideHomeVideos) private var hideHomeVideos = false
     @AppStorage(AppPrefs.hideTopPicks) private var hideTopPicks = false
     @AppStorage(AppPrefs.hideHomeMoods) private var hideHomeMoods = false
+    @AppStorage(TasteSettings.enabledKey) private var recsEnabled = false
 
     /// Only what Home draws: Top Picks reads the unfiltered feed.
     private func visible(_ shelves: [HomeShelf]) -> [HomeShelf] {
@@ -154,6 +159,8 @@ struct HomeView: View {
                 } else if topPicks.picks == nil && topPicks.loading {
                     TopPicksSkeleton()
                 }
+                // "Recommandations personnalisées": a mix per taste group.
+                if recsEnabled { DailyMixShelf() }
                 switch feed.state {
                 case .loading:
                     if feed.recentlyPlayedLoading && !hideRecents { RecentlyPlayedSkeleton() }

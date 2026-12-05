@@ -29,6 +29,9 @@ struct TasteRequest: Sendable {
     var seedTitle: String?
     /// The seed's credit: the station's artists are learned as its neighbours.
     var seedArtist: String?
+    /// The last tracks before the batch (the queue's tail): its first track
+    /// should not be by the same artist.
+    var recent: [Song] = []
 }
 
 /// An artist picked in "Artistes que vous aimez".
@@ -175,11 +178,56 @@ struct TasteState: Codable, Equatable {
     var links: [String: Affinity]? = nil
     /// "Artistes que vous aimez": artist key → the artist. They do not fade.
     var chosenArtists: [String: ChosenArtist]? = nil
+    /// How the tracks the algorithm picked fared, week by week ("2026-W49").
+    var weekly: [String: WeekStat]? = nil
+    /// Artists heard close together in the listening, a few tracks apart:
+    /// artist key → artist key → weight. Its rows, compared by cosine, are
+    /// the artists' learned likeness (item2vec's idea, kept to counts).
+    var cooc: [String: [String: Double]]? = nil
+    /// Tracks the station put near the front without them being played.
+    var offered: [String: Affinity]? = nil
+    /// How the discoveries fared: heard through or skipped.
+    var exploration: BetaStat? = nil
 
     var isEmpty: Bool {
         songs.isEmpty && artists.isEmpty && blockedArtists.isEmpty
             && (chosenArtists ?? [:]).isEmpty && (links ?? [:]).isEmpty
     }
+}
+
+/// A success rate learned from few trials: Beta(a, b), drawn from for
+/// Thompson sampling. Kept to about 60 trials so it follows the listener.
+struct BetaStat: Codable, Equatable {
+    var a: Double = 1
+    var b: Double = 1
+
+    var mean: Double { a / (a + b) }
+
+    mutating func record(_ success: Bool) {
+        if success { a += 1 } else { b += 1 }
+        let total = a + b
+        if total > 60 { a *= 60 / total; b *= 60 / total }
+    }
+
+    /// One draw: the mean, spread as much as the trials leave in doubt
+    /// (the normal approximation of the Beta, plenty here).
+    func sample(_ random: () -> Double) -> Double {
+        let n = a + b
+        let sd = (a * b / (n * n * (n + 1))).squareRoot()
+        let u1 = max(random(), 1e-9), u2 = random()
+        let z = (-2 * log(u1)).squareRoot() * cos(2 * .pi * u2)
+        return min(max(mean + sd * z, 0), 1)
+    }
+}
+
+/// One week of the algorithm's picks: heard through, or skipped.
+struct WeekStat: Codable, Equatable {
+    var completed = 0
+    var skipped = 0
+
+    var total: Int { completed + skipped }
+    /// Share heard through, once there is enough to say.
+    var rate: Double? { total >= 5 ? Double(completed) / Double(total) : nil }
 }
 
 enum TasteDecay {
@@ -190,6 +238,7 @@ enum TasteDecay {
     static let genre = 60 * day
     static let context = 30 * day
     static let link = 120 * day
+    static let offered = 30 * day
 }
 
 /// The listener's taste, kept in a file next to the listening history.
@@ -216,6 +265,11 @@ final class TasteProfile: @unchecked Sendable {
     private var reasons: [String: String] = [:]
     /// The seed artists of the station each track came from, for the links.
     private var stationSeeds: [String: [String]] = [:]
+    /// The artists of the last tracks heard through, for the co-occurrences.
+    private var recentHeard: [[String]] = []
+    /// Tracks heard this many apart or closer count as heard together.
+    static let coocWindow = 3
+    static let maxCoocRow = 30
 
     init(file: URL?) {
         self.file = file
@@ -253,7 +307,35 @@ final class TasteProfile: @unchecked Sendable {
         let t = now.timeIntervalSince1970
         lock.lock()
         apply(signal.weight, song: song, genres: genres, context: signal.isListening ? context : nil, at: t)
-        if signal.isListening { state.lastPlayed[song.videoId] = t }
+        if signal.isListening {
+            state.lastPlayed[song.videoId] = t
+            state.offered?[song.videoId] = nil
+        }
+        if signal == .completed || signal == .replayed { noteHeard(Self.artistKeys(song)) }
+        // A discovery: whether it was a good one tunes how much to explore.
+        if let why = reasons[song.videoId], why.hasPrefix(TasteRanker.discoveryReason) {
+            var stat = state.exploration ?? BetaStat()
+            switch signal {
+            case .completed, .replayed, .liked, .playlisted: stat.record(true)
+            case .skippedEarly, .notInterested: stat.record(false)
+            default: break
+            }
+            state.exploration = stat
+        }
+        // A track the algorithm put there: how it fared counts for the week.
+        if reasons[song.videoId] != nil {
+            let key = Self.weekKey(now)
+            var weeks = state.weekly ?? [:]
+            switch signal {
+            case .completed: weeks[key, default: WeekStat()].completed += 1
+            case .skippedEarly, .skippedLate, .notInterested: weeks[key, default: WeekStat()].skipped += 1
+            default: break
+            }
+            if weeks.count > 60 {
+                weeks = Dictionary(uniqueKeysWithValues: weeks.sorted { $0.key > $1.key }.prefix(52).map { ($0.key, $0.value) })
+            }
+            state.weekly = weeks
+        }
         // Heard through or turned down off a station: its seed and this artist
         // are neighbours, or less so.
         if let seeds = stationSeeds[song.videoId] {
@@ -266,6 +348,42 @@ final class TasteProfile: @unchecked Sendable {
             if amount != 0 { link(seeds, Self.artistKeys(song), amount, at: t) }
         }
         trim(now: t)
+        lock.unlock()
+        scheduleWrite()
+    }
+
+    /// Heard through: its artists and those of the last few tracks heard
+    /// count as heard together. Under the lock.
+    private func noteHeard(_ keys: [String]) {
+        guard !keys.isEmpty else { return }
+        var rows = state.cooc ?? [:]
+        for (distance, earlier) in recentHeard.reversed().enumerated() {
+            let w = 1 / Double(distance + 1)
+            for a in keys {
+                for b in earlier where a != b {
+                    rows[a, default: [:]][b, default: 0] += w
+                    rows[b, default: [:]][a, default: 0] += w
+                }
+            }
+        }
+        for key in Set(keys + recentHeard.flatMap { $0 }) {
+            if let row = rows[key], row.count > Self.maxCoocRow + 5 {
+                rows[key] = Dictionary(uniqueKeysWithValues: row.sorted { $0.value > $1.value }.prefix(Self.maxCoocRow).map { ($0.key, $0.value) })
+            }
+        }
+        if rows.count > Self.maxArtists + 100 {
+            let kept = rows.sorted { $0.value.values.reduce(0, +) > $1.value.values.reduce(0, +) }.prefix(Self.maxArtists)
+            rows = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+        state.cooc = rows
+        recentHeard.append(keys)
+        if recentHeard.count > Self.coocWindow { recentHeard.removeFirst() }
+    }
+
+    /// A run of tracks heard through, as from the listening (tests, imports).
+    func recordSequence(_ songs: [Song], now: Date = Date()) {
+        lock.lock()
+        for song in songs { noteHeard(Self.artistKeys(song)) }
         lock.unlock()
         scheduleWrite()
     }
@@ -366,7 +484,7 @@ final class TasteProfile: @unchecked Sendable {
         let ranked = TasteRanker(state: snapshot(), now: now.timeIntervalSince1970, context: request.context,
                                  discovery: TasteSettings.discovery, avoidArtists: request.avoidArtists,
                                  seedTitle: request.seedTitle,
-                                 genres: { ArtistFacts.shared.genres(for: $0) })
+                                 genres: { ArtistFacts.shared.genres(for: $0) }, recent: request.recent)
             .rank(candidates)
         let seeds = request.seedArtist.map { QueueBuilder.artistSet($0).sorted() } ?? []
         let t = now.timeIntervalSince1970
@@ -374,6 +492,14 @@ final class TasteProfile: @unchecked Sendable {
         if reasons.count > 2_000 { reasons = [:] }
         if stationSeeds.count > 2_000 { stationSeeds = [:] }
         for item in ranked { reasons[item.song.videoId] = item.reason }
+        // Near the front of the station: offered. Once a half-day at most.
+        var offered = state.offered ?? [:]
+        for item in ranked.prefix(10) where state.lastPlayed[item.song.videoId] == nil {
+            let last = offered[item.song.videoId]?.at ?? 0
+            if t - last > TasteDecay.day / 2 { offered[item.song.videoId, default: Affinity()].add(1, at: t, halfLife: TasteDecay.offered) }
+        }
+        if offered.count > Self.maxSongs { offered = offered.filter { $0.value.value(at: t, halfLife: TasteDecay.offered) > 0.5 } }
+        state.offered = offered
         if !seeds.isEmpty {
             // YouTube put them in one station: neighbours, a little.
             for item in ranked.prefix(25) {
@@ -383,8 +509,25 @@ final class TasteProfile: @unchecked Sendable {
             trim(now: t)
         }
         lock.unlock()
-        if !seeds.isEmpty { scheduleWrite() }
+        scheduleWrite()
         return ranked.map(\.song)
+    }
+
+    /// "2026-W49": the ISO week a date falls in.
+    static func weekKey(_ date: Date) -> String {
+        let calendar = Calendar(identifier: .iso8601)
+        let parts = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
+        return String(format: "%04d-W%02d", parts.yearForWeekOfYear ?? 0, parts.weekOfYear ?? 0)
+    }
+
+    /// The last `count` weeks, oldest first, this one last (empty weeks too).
+    func weeklyStats(_ count: Int = 8, now: Date = Date()) -> [(week: String, stat: WeekStat)] {
+        let weeks = snapshot().weekly ?? [:]
+        return (0..<count).reversed().map { back in
+            let date = now.addingTimeInterval(-Double(back) * 7 * TasteDecay.day)
+            let key = Self.weekKey(date)
+            return (key, weeks[key] ?? WeekStat())
+        }
     }
 
     func noteReason(_ reason: String, for videoId: String) {
@@ -488,11 +631,50 @@ struct TasteRanker {
     /// The track the station grew from, for "Pourquoi ce titre ?".
     var seedTitle: String? = nil
     var genres: (String) -> [String] = { _ in [] }
+    /// The tracks just before the batch, oldest first: the batch does not
+    /// open on their artist.
+    var recent: [Song] = []
+    /// Where the exploration's dice come from (fixed in the tests).
+    var random: () -> Double = { Double.random(in: 0..<1) }
+
+    /// The start of every discovery's reason, how its outcome is told apart.
+    static let discoveryReason = "Découverte"
+
+    /// How often a slot goes to an artist never heard (epsilon-greedy): the
+    /// slider sets it, and a draw from how the discoveries fared moves it,
+    /// up when they are liked, down when they are skipped (Thompson).
+    var exploreRate: Double {
+        let stat = state.exploration ?? BetaStat()
+        let luck = min(max(stat.sample(random) / 0.5, 0.3), 1.6)
+        return min(max(discovery * 0.5 * luck, 0), 0.6)
+    }
+
+    /// How alike two artists are from the listening: the cosine of their
+    /// co-occurrence rows, each counting itself, so being heard together
+    /// and being heard with the same others both bring them close.
+    func likeness(_ a: String, _ b: String) -> Double {
+        guard a != b, let rows = state.cooc, let ra = rows[a], let rb = rows[b] else { return a == b ? 1 : 0 }
+        let selfA = ra.values.max() ?? 1, selfB = rb.values.max() ?? 1
+        var dot = (ra[b] ?? 0) * selfB + (rb[a] ?? 0) * selfA
+        for (key, v) in ra where key != b { if let w = rb[key], key != a { dot += v * w } }
+        let na = (ra.values.reduce(0) { $0 + $1 * $1 } + selfA * selfA).squareRoot()
+        let nb = (rb.values.reduce(0) { $0 + $1 * $1 } + selfB * selfB).squareRoot()
+        return na > 0 && nb > 0 ? dot / (na * nb) : 0
+    }
+
+    /// Neighbours by either road: named together (links) or heard together (likeness).
+    func relatedness(_ a: String, _ b: String) -> Double {
+        let link = state.links?[TasteProfile.linkKey(a, b)]?.value(at: now, halfLife: TasteDecay.link) ?? 0
+        return max(soft(max(link, 0), 1), likeness(a, b))
+    }
 
     /// A track heard this recently is held back (unless it is a favourite).
     static let recentWindow: Double = 3 * TasteDecay.day
     /// Below this a track is not offered again.
     static let rejectedBelow: Double = -3
+    /// What following the last track's artist costs: more than any score gap
+    /// but a real one, so it only happens when every track left is theirs.
+    static let backToBack: Double = 6
 
     struct Scored {
         var song: Song
@@ -500,13 +682,13 @@ struct TasteRanker {
         var reason: String
     }
 
-    private func soft(_ value: Double, _ scale: Double) -> Double { tanh(value / scale) }
+    func soft(_ value: Double, _ scale: Double) -> Double { tanh(value / scale) }
 
     /// An artist picked in "Artistes que vous aimez" counts as one loved, for good.
     static let chosenAffinity: Double = 4
 
     /// The artists the listener loves most, with how much: chosen ones and the strongest learned.
-    private var lovedArtists: [(key: String, value: Double)] {
+    var lovedArtists: [(key: String, value: Double)] {
         var out: [String: Double] = [:]
         for key in (state.chosenArtists ?? [:]).keys { out[key] = Self.chosenAffinity }
         for (key, a) in state.artists {
@@ -518,15 +700,14 @@ struct TasteRanker {
 
     /// How close an artist sits to the ones the listener loves (the links), and the closest one.
     func neighbourTerm(_ song: Song, loved: [(key: String, value: Double)]) -> (Double, String?) {
-        guard let links = state.links, !links.isEmpty else { return (0, nil) }
+        guard !(state.links ?? [:]).isEmpty || !(state.cooc ?? [:]).isEmpty else { return (0, nil) }
         let keys = TasteProfile.artistKeys(song)
         var total = 0.0, best: (Double, String)? = nil
         for (lovedKey, love) in loved where !keys.contains(lovedKey) {
             for key in keys {
-                guard let l = links[TasteProfile.linkKey(lovedKey, key)] else { continue }
-                let v = l.value(at: now, halfLife: TasteDecay.link)
-                guard v > 0 else { continue }
-                let part = soft(v, 1) * soft(love, 4)
+                let r = relatedness(lovedKey, key)
+                guard r > 0.05 else { continue }
+                let part = r * soft(love, 4)
                 total += part
                 if best == nil || part > best!.0 { best = (part, lovedKey) }
             }
@@ -587,18 +768,30 @@ struct TasteRanker {
         let songTerm = soft(songValue, 3) * 1.6
         let artistTerm = soft(artist.affinity, 4) * 1.4
         let albumTerm = soft(albumValue, 4) * 0.5
-        let contextTerm = soft(artist.context, 3) * 0.8
+        let contextTerm = soft(artist.context, 3) * 1.0
         let genreTerm = soft(genreValue, 5) * 0.6
         let (neighbourValue, neighbourOf) = self.neighbourTerm(song, loved: loved)
         let nearTerm = soft(neighbourValue, 1.5) * 0.9
         let familiar = songTerm + artistTerm + albumTerm + contextTerm + genreTerm + nearTerm
         let liked = max(familiar, 0), disliked = min(familiar, 0)
         let novelty: Double = artist.known ? (state.songs[song.videoId] == nil ? 0.3 : 0) : 1
+        // Something new from an artist the listener loves: a track never
+        // heard, off an album never heard (a new release, most of the time).
+        let albumHeard = TasteProfile.albumKey(song).map { state.albums[$0] != nil } ?? false
+        let fresh = artist.affinity > 1.5 && state.songs[song.videoId] == nil && !albumHeard
+        let freshTerm = fresh ? 0.45 * (1 - discovery * 0.3) : 0
+        // Put near the front time and again and never played: it is not drawing them.
+        let offeredCount = state.offered?[song.videoId]?.value(at: now, halfLife: TasteDecay.offered) ?? 0
+        let ignoredTerm = songValue == 0 && offeredCount >= 3 ? -0.2 * min(offeredCount - 2, 4) : 0
 
-        var total = prior + disliked * 1.5
+        var total = prior + disliked * 1.5 + freshTerm + ignoredTerm
             + (1 - discovery) * liked * 1.5
             + discovery * (novelty * 1.3 + liked * 0.3)
         if TasteProfile.artistKeys(song).contains(where: avoidArtists.contains) { total -= 1.5 }
+        // The moment: calmer late at night, livelier on the road.
+        let mood = context.map(MomentMood.of) ?? .neutral
+        let moodTerm = mood.fit(MomentMood.energy(title: song.title, genres: genres(song.artist))) * 0.4
+        total += moodTerm
         // Picked by hand: room for them whatever YouTube's order, less toward discovery.
         if TasteProfile.artistKeys(song).contains(where: { state.chosenArtists?[$0] != nil }) {
             total += 0.5 * (1 - discovery * 0.5)
@@ -613,14 +806,18 @@ struct TasteRanker {
             reason = "Vous écoutez souvent ce titre"
         } else if contextTerm > 0.35, let context {
             reason = "Vous écoutez souvent \(artist.name) \(context.label)"
+        } else if fresh {
+            reason = "Du nouveau de \(artist.name), que vous aimez"
         } else if artistTerm > 0.5 {
             reason = "Vous aimez \(artist.name)"
+        } else if moodTerm > 0.2 {
+            reason = mood.reason
         } else if nearTerm > 0.25, let neighbourOf {
             reason = "Proche de \(neighbourOf), que vous aimez"
         } else if genreTerm > 0.25, let genreName {
             reason = "Proche de ce que vous écoutez : \(genreName)"
         } else if !artist.known && discovery >= 0.4 {
-            reason = "Découverte : un artiste que vous n'avez pas encore écouté"
+            reason = "\(Self.discoveryReason) : un artiste que vous n'avez pas encore écouté"
         } else if let seedTitle {
             reason = "Dans la radio de « \(seedTitle) »"
         } else {
@@ -681,17 +878,31 @@ struct TasteRanker {
         var pool = candidates.enumerated()
             .filter { !isFiltered($0.element) }
             .map { score($0.element, position: $0.offset, count: candidates.count, loved: loved) }
-        var lastArtists: [String] = []
+        var lastArtists: [String] = recent.last.map(TasteProfile.artistKeys) ?? []
+        var beforeLast: [String] = recent.count > 1 ? TasteProfile.artistKeys(recent[recent.count - 2]) : []
         var picked: [Scored] = []
         var perArtist: [String: Int] = [:]
         var lastGenres: Set<String> = []
+        let epsilon = exploreRate
+        let unknown: (Scored) -> Bool = { item in
+            !TasteProfile.artistKeys(item.song).contains { key in
+                state.artists[key] != nil || state.chosenArtists?[key] != nil
+            }
+        }
         while !pool.isEmpty {
             var bestIndex = 0, bestValue = -Double.infinity
+            // Now and then the slot goes to a discovery, the best one there is.
+            let exploring = random() < epsilon && pool.contains(where: unknown)
             for (i, item) in pool.enumerated() {
+                if exploring && !unknown(item) { continue }
                 var value = item.score
                 let keys = TasteProfile.artistKeys(item.song)
                 let repeats = keys.map { perArtist[$0] ?? 0 }.max() ?? 0
                 value -= 0.6 * Double(repeats)
+                // Never the same artist twice in a row while another will do,
+                // and rarely one track apart.
+                if keys.contains(where: lastArtists.contains) { value -= Self.backToBack }
+                if keys.contains(where: beforeLast.contains) { value -= 0.8 }
                 if !lastGenres.isEmpty, !lastGenres.isDisjoint(with: genreCache[item.song.artist] ?? []) {
                     value += 0.3
                 } else if let links = state.links, !lastArtists.isEmpty,
@@ -703,9 +914,11 @@ struct TasteRanker {
                 }
                 if value > bestValue { bestValue = value; bestIndex = i }
             }
-            let chosen = pool.remove(at: bestIndex)
+            var chosen = pool.remove(at: bestIndex)
+            if exploring { chosen.reason = "\(Self.discoveryReason) : un artiste que vous n'avez pas encore écouté" }
             for key in TasteProfile.artistKeys(chosen.song) { perArtist[key, default: 0] += 1 }
             lastGenres = genreCache[chosen.song.artist] ?? []
+            beforeLast = lastArtists
             lastArtists = TasteProfile.artistKeys(chosen.song)
             picked.append(chosen)
         }

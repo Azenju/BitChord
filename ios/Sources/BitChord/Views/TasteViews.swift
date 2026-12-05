@@ -181,6 +181,8 @@ struct RecommendationsPage: View {
                     }
                     .padding(.vertical, 4)
                 }
+                TasteProgressSection(weeks: TasteProfile.shared.weeklyStats(), exploration: state.exploration,
+                                     discovery: discovery)
                 if !topArtists.isEmpty {
                     Section("Vos artistes du moment") {
                         ForEach(topArtists, id: \.key) { artist in
