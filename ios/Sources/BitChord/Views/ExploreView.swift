@@ -9,6 +9,10 @@ struct ExploreView: View {
 
     @State private var moods: [MoodItem] = []
     @State private var phase: Phase = .loading
+    private var moodsFailed: Bool {
+        if case .failure = phase { return moods.isEmpty }
+        return false
+    }
     @State private var width: CGFloat = 0
 
     static let spacing: CGFloat = 12
@@ -64,6 +68,7 @@ struct ExploreView: View {
         // Back on the tab, covers whose search was cut short (the tab left
         // mid-way cancels its task) are looked for again.
         .task { if moods.isEmpty { await load() } else { await loadArtwork() } }
+        .reloadOnReconnect(when: moodsFailed) { await load() }
         .browseDestinations()
         .miniPlayerInset()
     }
@@ -267,6 +272,7 @@ struct MoodGenrePlaylistsView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { if shelves.isEmpty { await load() } }
+        .reloadOnReconnect(when: failure != nil && shelves.isEmpty) { await load() }
         .miniPlayerInset()
     }
 

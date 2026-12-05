@@ -116,11 +116,12 @@ struct ActionPill: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 16, weight: .semibold))
+                .font(Typo.scaled(16, .semibold))
                 .labelStyle(PillLabelStyle())
                 .foregroundStyle(filled ? Color.black : Color.primary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 50)
+                .padding(.vertical, 8)
+                .frame(minHeight: 50)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

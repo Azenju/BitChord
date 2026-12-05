@@ -15,6 +15,12 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var replayPage: ReplayStoryPage?
     @State private var importingSpotify = false
+    /// The chip picked at the top: nil is everything.
+    @State private var filter: LibraryFilter?
+    @State private var query = ""
+    @AppStorage("library.sort") private var sortRaw = LibrarySort.recent.rawValue
+    @AppStorage("library.grid") private var grid = true
+    @ObservedObject private var pins = LibraryPins.shared
 
     private enum LoadState { case idle, loading, failed, loaded }
 
@@ -47,39 +53,26 @@ struct LibraryView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 // The way in to Replay, at the Library's head.
-                LibraryReplayEntry(open: $replayPage)
-                linkList
-                if !account.isSignedIn {
-                    playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
-                    MessageState(
-                        message: "Connectez-vous à votre compte Google pour voir vos chansons aimées, vos playlists et votre historique YouTube Music.",
-                        actionLabel: "Se connecter"
-                    ) { showLogin = true }
-                    .padding(.horizontal, Theme.gutter)
-                    .padding(.vertical, 24)
-                } else {
-                    switch state {
-                    case .idle where shelves.isEmpty, .loading where shelves.isEmpty:
-                        ForEach(0..<3, id: \.self) { ShelfSkeleton(index: $0) }
-                    case .failed where shelves.isEmpty:
-                        MessageState(message: "Impossible de charger la bibliothèque", actionLabel: "Réessayer") {
-                            Task { await load() }
-                        }
-                        .padding(.vertical, 24)
-                    default:
-                        if !shelves.contains(where: { $0.title == "Playlists" }) {
-                            playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
-                        }
-                        ForEach(shelves) { shelf in
-                            if shelf.title == "Playlists" { playlistShelf(shelf) } else { gridShelf(shelf) }
-                        }
+                if filter == nil && query.isEmpty { LibraryReplayEntry(open: $replayPage) }
+                Section {
+                    if !query.isEmpty {
+                        searchResults
+                    } else if let filter {
+                        filtered(filter)
+                    } else {
+                        everything
                     }
+                } header: {
+                    if query.isEmpty { filterBar }
                 }
             }
             .padding(.bottom, 16)
+            .animation(.easeInOut(duration: 0.25), value: filter)
+            .animation(.easeInOut(duration: 0.25), value: grid)
         }
+        .searchable(text: $query, prompt: "Rechercher dans la bibliothèque")
         .navigationDestination(item: $replayPage) { ReplayView(landing: $0) }
         .navigationTitle("Bibliothèque")
         .navigationBarTitleDisplayMode(.large)
@@ -115,8 +108,245 @@ struct LibraryView: View {
         // Back from the settings pushed here: the font chosen there takes hold.
         .onAppear { NotificationCenter.default.post(name: Typo.settingsClosed, object: nil) }
         .refreshable { await load() }
+        .reloadOnReconnect(when: state == .failed) { await load() }
         .browseDestinations()
         .miniPlayerInset()
+    }
+
+    // MARK: Everything (no chip)
+
+    @ViewBuilder private var everything: some View {
+        if !pins.items.isEmpty {
+            gridShelf(HomeShelf(title: "Épinglés", strapline: nil, items: pins.items.map(\.shelfItem), isList: false))
+        }
+        linkList
+        if !account.isSignedIn {
+            playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
+            signInPrompt
+        } else {
+            switch state {
+            case .idle where shelves.isEmpty, .loading where shelves.isEmpty:
+                ForEach(0..<3, id: \.self) { ShelfSkeleton(index: $0) }
+            case .failed where shelves.isEmpty:
+                MessageState(message: "Impossible de charger la bibliothèque", actionLabel: "Réessayer") {
+                    Task { await load() }
+                }
+                .padding(.vertical, 24)
+            default:
+                if !shelves.contains(where: { $0.title == "Playlists" }) {
+                    playlistShelf(HomeShelf(title: "Playlists", strapline: nil, items: [], isList: false))
+                }
+                ForEach(shelves) { shelf in
+                    if shelf.title == "Playlists" { playlistShelf(shelf) } else { gridShelf(shelf) }
+                }
+            }
+        }
+    }
+
+    private var signInPrompt: some View {
+        MessageState(
+            message: "Connectez-vous à votre compte Google pour voir vos chansons aimées, vos playlists et votre historique YouTube Music.",
+            actionLabel: "Se connecter"
+        ) { showLogin = true }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.vertical, 24)
+    }
+
+    // MARK: Chips, sort and layout (Spotify's library)
+
+    /// The chips offered: the feeds that have something, the phone's folders always.
+    private var offeredFilters: [LibraryFilter] {
+        LibraryFilter.allCases.filter { chip in
+            guard let title = chip.feedTitle else { return true }
+            return title == "Playlists" || shelves.contains { $0.title == title }
+        }
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if filter != nil {
+                    Button {
+                        filter = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .background(Theme.surfaceVariant, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Tout afficher")
+                    .transition(.scale.combined(with: .opacity))
+                }
+                ForEach(offeredFilters.filter { filter == nil || filter == $0 }) { chip in
+                    Button {
+                        filter = filter == chip ? nil : chip
+                    } label: {
+                        Text(chip.title)
+                            .font(Typo.labelLarge)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .frame(minHeight: 34)
+                            .foregroundStyle(filter == chip ? Theme.onPrimary : Theme.onBackground)
+                            .background(filter == chip ? Theme.primary : Theme.surfaceVariant, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(filter == chip ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, Theme.gutter)
+            .padding(.vertical, 8)
+        }
+        .background(Theme.background)
+        .sensoryFeedback(.selection, trigger: filter)
+    }
+
+    private var sort: LibrarySort { LibrarySort(rawValue: sortRaw) ?? .recent }
+
+    private func sorted(_ items: [ShelfItem]) -> [ShelfItem] {
+        switch sort {
+        case .recent:
+            return items
+        case .alphabetical:
+            return items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .creator:
+            return items.sorted {
+                let a = ShelfText.cardSubtitle($0.subtitle), b = ShelfText.cardSubtitle($1.subtitle)
+                return a == b ? $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                    : a.localizedStandardCompare(b) == .orderedAscending
+            }
+        }
+    }
+
+    /// Sort on the left, grid or list on the right.
+    private func controls(count: Int) -> some View {
+        HStack(spacing: 12) {
+            Menu {
+                Picker("Trier par", selection: $sortRaw) {
+                    ForEach(LibrarySort.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 13, weight: .semibold))
+                    Text(sort.title).font(Typo.labelLarge)
+                }
+                .foregroundStyle(Theme.onBackground)
+            }
+            Text(count == 1 ? "1 élément" : "\(count) éléments")
+                .font(Typo.bodyMedium)
+                .foregroundStyle(Theme.onSurfaceVariant)
+            Spacer()
+            Button {
+                grid.toggle()
+            } label: {
+                Image(systemName: grid ? "list.bullet" : "square.grid.2x2")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.onBackground)
+                    .frame(width: 34, height: 34)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(grid ? "Afficher en liste" : "Afficher en grille")
+        }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder private func filtered(_ chip: LibraryFilter) -> some View {
+        if chip == .phone {
+            linkList
+        } else if !account.isSignedIn {
+            signInPrompt
+        } else if let title = chip.feedTitle {
+            let feedItems = shelves.first { $0.title == title }?.items ?? []
+            // Pinned ones of this kind lead.
+            let pinnedKeys = Set(pins.items.map(\.key))
+            let items = sorted(feedItems.filter { pinnedKeys.contains(LibraryPins.key(of: $0)) })
+                + sorted(feedItems.filter { !pinnedKeys.contains(LibraryPins.key(of: $0)) })
+            if state == .loading && feedItems.isEmpty {
+                ForEach(0..<2, id: \.self) { ShelfSkeleton(index: $0) }
+            } else {
+                controls(count: items.count)
+                if chip == .playlists {
+                    HStack(alignment: .top, spacing: Theme.libraryGridSpacing) {
+                        NewPlaylistCard(icon: "plus", title: "Nouvelle playlist", subtitle: "Enregistrée sur YouTube Music") {
+                            newName = ""; naming = true
+                        }
+                        NewPlaylistCard(icon: "square.and.arrow.down", title: "Importer depuis Spotify",
+                                        subtitle: "Depuis un lien de playlist") { importingSpotify = true }
+                    }
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.bottom, 20)
+                }
+                if items.isEmpty {
+                    MessageState(message: "Rien ici pour l'instant")
+                        .padding(.vertical, 24)
+                } else if grid {
+                    LibraryGrid(items: items, pinned: pinnedKeys)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(items) { item in
+                            ShelfItemButton(item: item) {
+                                LibraryListRow(item: item, pinned: pinnedKeys.contains(LibraryPins.key(of: item)))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Theme.gutter)
+                }
+            }
+        }
+    }
+
+    // MARK: Search in the library
+
+    /// Everything the library holds that matches: the account's collections,
+    /// the pins, and the phone's playlists and starred tracks.
+    private func searchHits(_ needle: String) -> (cards: [ShelfItem], folders: [LibraryLink], tracks: [Song]) {
+        let matches: (String) -> Bool = { $0.localizedStandardContains(needle) }
+        var seen = Set<String>()
+        let cards = (pins.items.map(\.shelfItem) + shelves.flatMap(\.items))
+            .filter { matches($0.title) || matches($0.subtitle) }
+            .filter { seen.insert(LibraryPins.key(of: $0)).inserted }
+        let folders = links.filter { matches($0.title) }
+        let tracks = (library.liked + library.playlists.flatMap(\.songs))
+            .filter { matches($0.title) || matches($0.artist) }
+            .filter { seen.insert($0.videoId).inserted }
+        return (cards, folders, Array(tracks.prefix(30)))
+    }
+
+    @ViewBuilder private var searchResults: some View {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        let hits = searchHits(needle)
+        let cards = hits.cards
+        let folders = hits.folders
+        let tracks = hits.tracks
+        if cards.isEmpty && folders.isEmpty && tracks.isEmpty {
+            MessageState(message: "Aucun résultat pour « \(needle) »")
+                .padding(.vertical, 32)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(folders) { link in
+                    NavigationLink { SongListView(title: link.title, songs: link.songs) } label: { linkRow(link) }
+                        .buttonStyle(.plain)
+                }
+                ForEach(cards) { item in
+                    ShelfItemButton(item: item) { LibraryListRow(item: item, pinned: pins.isPinned(item)) }
+                        .padding(.horizontal, Theme.gutter)
+                }
+                if !tracks.isEmpty {
+                    SectionHeader(title: "Titres sur ce téléphone")
+                        .padding(.top, 12)
+                    ForEach(Array(tracks.enumerated()), id: \.element.videoId) { index, song in
+                        SongRow(song: song)
+                            .contentShape(Rectangle())
+                            .onTapGesture { player.play(tracks, startAt: index, source: "Bibliothèque") }
+                            .contextMenu { SongMenuItems(song: song) }
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
     }
 
     // MARK: Shelves
@@ -242,6 +472,114 @@ struct LibraryView: View {
     }
 }
 
+/// The chips over the library (Spotify's filters).
+enum LibraryFilter: String, CaseIterable, Identifiable {
+    case playlists, albums, artists, subscriptions, podcasts, phone
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .playlists: return "Playlists"
+        case .albums: return "Albums"
+        case .artists: return "Artistes"
+        case .subscriptions: return "Abonnements"
+        case .podcasts: return "Podcasts"
+        case .phone: return "Sur ce téléphone"
+        }
+    }
+
+    /// The feed it shows (LibraryView.feeds); none for the phone's folders.
+    var feedTitle: String? { self == .phone ? nil : title }
+}
+
+enum LibrarySort: String, CaseIterable, Identifiable {
+    case recent, alphabetical, creator
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recent: return "Récents"
+        case .alphabetical: return "Ordre alphabétique"
+        case .creator: return "Créateur"
+        }
+    }
+}
+
+/// A filtered collection as cards, the pinned ones marked.
+private struct LibraryGrid: View {
+    let items: [ShelfItem]
+    let pinned: Set<String>
+    @State private var width: CGFloat = 390
+
+    var body: some View {
+        let layout = Theme.libraryGrid(max(width - Theme.gutter * 2, 1))
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(layout.cardWidth), spacing: Theme.libraryGridSpacing, alignment: .top),
+                                 count: layout.columns),
+                  alignment: .leading, spacing: 20) {
+            ForEach(items) { item in
+                ShelfItemButton(item: item) {
+                    ShelfCard(item: item, size: layout.cardWidth)
+                        .overlay(alignment: .topTrailing) {
+                            if pinned.contains(LibraryPins.key(of: item)) { PinBadge().padding(8) }
+                        }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.gutter)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// A filtered collection as rows: round for an artist, square otherwise.
+private struct LibraryListRow: View {
+    let item: ShelfItem
+    let pinned: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Artwork(url: item.thumbnailURL, cornerRadius: item.isArtist ? 28 : 8)
+                .frame(width: 56, height: 56)
+                .clipShape(item.isArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(Typo.titleMedium)
+                    .foregroundStyle(Theme.onBackground)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.primary)
+                            .accessibilityLabel("Épinglé")
+                    }
+                    Text(ShelfText.cardSubtitle(item.subtitle))
+                        .font(Typo.bodyMedium)
+                        .foregroundStyle(Theme.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct PinBadge: View {
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background(Theme.primary, in: Circle())
+            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            .accessibilityLabel("Épinglé")
+    }
+}
+
 /// The card that makes a playlist (NewShelfCard).
 private struct NewPlaylistCard: View {
     var icon = "plus"
@@ -353,6 +691,7 @@ struct HistoryView: View {
         .navigationBarTitleDisplayMode(.large)
         .refreshable { await load() }
         .task(id: account.generation) { await load() }
+        .reloadOnReconnect(when: failure != nil && songs.isEmpty && account.isSignedIn) { await load() }
         .miniPlayerInset()
     }
 

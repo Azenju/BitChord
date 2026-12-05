@@ -136,6 +136,11 @@ struct HomeView: View {
     @AppStorage(AppPrefs.hideHomeMoods) private var hideHomeMoods = false
     @AppStorage(TasteSettings.enabledKey) private var recsEnabled = false
 
+    private var feedFailed: Bool {
+        if case .failure = feed.state { return true }
+        return false
+    }
+
     /// Only what Home draws: Top Picks reads the unfiltered feed.
     private func visible(_ shelves: [HomeShelf]) -> [HomeShelf] {
         var shelves = shelves
@@ -205,6 +210,8 @@ struct HomeView: View {
             loadTopPicks()
             await feed.refresh(signedIn: account.isSignedIn)
         }
+        // Back online after a failed load: try again without being asked.
+        .reloadOnReconnect(when: feedFailed) { await load() }
         .task {
             topPicks.restore(listener: TopPicksModel.listenerKey(account.session))
             if !feed.hasLoaded || feed.shelves.isEmpty { await load() }

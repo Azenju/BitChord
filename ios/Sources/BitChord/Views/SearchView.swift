@@ -240,6 +240,11 @@ struct SearchView: View {
 
     static let sourceLabel = "Rechercher"
 
+    private var searchFailed: Bool {
+        if case .failure(let message) = model.results { return message != SearchModel.noResults }
+        return false
+    }
+
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
@@ -261,6 +266,7 @@ struct SearchView: View {
         // about and read as a pull to refresh.
         .navigationTitle("Rechercher")
         .toolbar(.hidden, for: .navigationBar)
+        .reloadOnReconnect(when: searchFailed) { model.retry() }
         .browseDestinations()
         .miniPlayerInset()
     }
@@ -270,7 +276,7 @@ struct SearchView: View {
     private var header: some View {
         VStack(spacing: 0) {
             Text("Rechercher")
-                .font(.system(size: 34, weight: .bold))
+                .font(Typo.scaled(34, .bold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Theme.gutter)
                 .padding(.top, 6)
@@ -788,11 +794,12 @@ private struct OutlinedAction: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: systemImage).font(.system(size: 16, weight: .semibold))
-                Text(title).font(.system(size: 14, weight: .medium))
+                Text(title).font(Typo.scaled(14, .medium))
             }
             .foregroundStyle(Theme.onBackground)
             .padding(.horizontal, 24)
-            .frame(height: 40)
+            .padding(.vertical, 8)
+            .frame(minHeight: 40)
             .overlay(Capsule().strokeBorder(Theme.onSurfaceVariant.opacity(0.6), lineWidth: 1))
             .contentShape(Capsule())
         }

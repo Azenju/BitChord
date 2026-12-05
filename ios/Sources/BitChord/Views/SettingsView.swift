@@ -38,7 +38,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .playback: return [.loudness, .loudnessSpeaker, .crossfade, .skipSilence, .spatialAudio, .equalizer]
         case .content: return [.recommendations, .preferMusicOnly, .hideRecents, .hideHomeVideos, .hideTopPicks, .hideHomeMoods, .squareVideos]
-        case .appearance: return [.theme, .font, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .nativeTabBar, .zoomTransition, .glassPerformance,
+        case .appearance: return [.theme, .font, .systemTextSize, .reduceAnimation, .reduceDynamicBlur, .liquidGlass, .nativeTabBar, .zoomTransition, .glassPerformance,
                                   .progressiveBlur, .fullBleedArtwork, .fullBleedDetail, .showTotalDuration, .playerTheme,
                                   .animatedCover, .artistSignatures, .signatureURL, .hideLyricsPreview, .lyricsBlur,
                                   .lyricsSources, .translationLanguage]
@@ -56,7 +56,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 enum SettingsRowID: String, Identifiable {
     case loudness, loudnessSpeaker, crossfade, skipSilence, spatialAudio, equalizer
     case recommendations, preferMusicOnly, hideRecents, hideHomeVideos, hideTopPicks, hideHomeMoods, squareVideos
-    case theme, font, reduceAnimation, reduceDynamicBlur, liquidGlass, nativeTabBar, zoomTransition, glassPerformance, progressiveBlur
+    case theme, font, systemTextSize, reduceAnimation, reduceDynamicBlur, liquidGlass, nativeTabBar, zoomTransition, glassPerformance, progressiveBlur
     case fullBleedArtwork, fullBleedDetail, showTotalDuration, playerTheme, animatedCover, artistSignatures, signatureURL
     case hideLyricsPreview, lyricsBlur, lyricsSources, translationLanguage
     case highPerformance, refreshRate
@@ -86,6 +86,7 @@ enum SettingsRowID: String, Identifiable {
         case .squareVideos: return ["Miniatures vidéo carrées", "vidéo", "miniature", "pochette", "lecteur"]
         case .theme: return ["Thème", "mode sombre", "mode clair", "dark", "light"]
         case .font: return ["Police", "typographie", "sf pro", "classique"]
+        case .systemTextSize: return ["Taille du texte d'iOS", "taille", "texte", "dynamic type", "accessibilité", "gros caractères"]
         case .reduceAnimation: return ["Réduire les animations", "mouvement", "animation"]
         case .reduceDynamicBlur: return ["Réduire le flou dynamique", "flou", "performance", "verre"]
         case .liquidGlass: return ["Verre liquide", "verre", "flou", "liquid glass"]
@@ -353,6 +354,7 @@ struct SettingsRowView: View {
     @AppStorage(AppPrefs.liquidGlass) private var liquidGlass = true
     @AppStorage(AppPrefs.nativeTabBar) private var nativeTabBar = true
     @AppStorage(AppPrefs.zoomTransition) private var zoomTransition = true
+    @AppStorage(AppPrefs.systemTextSize) private var systemTextSize = true
     @AppStorage(TasteSettings.enabledKey) private var recsEnabled = false
     @AppStorage(AppPrefs.glassPerformance) private var glassPerformance = false
     @AppStorage(AppPrefs.progressiveBlur) private var progressiveBlur = false
@@ -467,6 +469,10 @@ struct SettingsRowView: View {
                                subtitle: "La barre système d'iOS 26, avec sa loupe et le titre en cours au-dessus. Désactivée, la barre flottante de BitChord la remplace",
                                isOn: $nativeTabBar)
             }
+        case .systemTextSize:
+            SettingsToggle(icon: "textformat.size", title: "Taille du texte d'iOS",
+                           subtitle: "Le texte suit la taille choisie dans Réglages › Luminosité et affichage › Taille du texte. Désactivée, l'app garde ses tailles d'origine",
+                           isOn: $systemTextSize)
         case .zoomTransition:
             if #available(iOS 18.0, *) {
                 SettingsToggle(icon: "arrow.up.left.and.arrow.down.right", title: "Ouverture en zoom",

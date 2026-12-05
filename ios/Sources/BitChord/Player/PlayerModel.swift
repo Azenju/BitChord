@@ -158,6 +158,12 @@ final class PlayerModel: ObservableObject {
             }
         }
         setUpRemoteCommands()
+        // Offline, a track that could not load waits; it loads as the network comes back.
+        networkObserver = NotificationCenter.default.addObserver(
+            forName: Connectivity.cameBack, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.networkCameBack() }
+        }
     }
 
     // MARK: Queue
@@ -897,6 +903,12 @@ final class PlayerModel: ObservableObject {
     /// left to go to, the host holds the controls, or several failed in a row.
     private func failedToPlay(_ details: String) {
         isLoading = false
+        // No network: skipping would run through the whole queue for nothing.
+        if !Connectivity.shared.reachableNow {
+            waitingForNetwork = true
+            Navigator.shared.show("Pas de connexion : la lecture reprendra au retour du réseau")
+            return
+        }
         let somewhereToGo = index + 1 < queue.count || (repeatMode == .all && queue.count > 1) || autoplay
         let canSkip = applyingParty || !ListenTogether.shared.controlsLocked
         if somewhereToGo && canSkip && unplayableStreak < 3 {
@@ -907,6 +919,17 @@ final class PlayerModel: ObservableObject {
             unplayableStreak = 0
             errorMessage = "Lecture impossible.\n\(details)"
         }
+    }
+
+    /// Set while a track waits for the network to load.
+    private var waitingForNetwork = false
+    private var networkObserver: NSObjectProtocol?
+
+    private func networkCameBack() {
+        guard waitingForNetwork else { return }
+        waitingForNetwork = false
+        errorMessage = nil
+        loadCurrent()
     }
 
     /// "Ignorer les silences": a quiet second is jumped over, and quiet up to

@@ -20,6 +20,8 @@ struct RootView: View {
     var body: some View {
         root
             .overlay { NoticeOverlay() }
+            // "Pas de connexion", and "De retour en ligne" once it is back.
+            .overlay { ConnectivityBanner() }
             // "Go to artist / album" from any menu: push it on the tab in front.
             .onChange(of: navigator.request) { _, route in
                 guard let route else { return }

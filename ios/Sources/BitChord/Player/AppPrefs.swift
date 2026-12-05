@@ -31,6 +31,8 @@ enum AppPrefs {
     static let theme = "appearance.theme"
     static let font = "appearance.font"
     static let reduceAnimation = "appearance.reduceAnimation"
+    /// Follow the iPhone's text size (Dynamic Type); off, the design's sizes.
+    static let systemTextSize = "appearance.systemTextSize"
     static let reduceDynamicBlur = "appearance.reduceDynamicBlur"
     /// iOS 26's own glass; off, the frosted material of earlier versions.
     static let liquidGlass = "appearance.liquidGlass"

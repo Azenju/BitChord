@@ -490,10 +490,11 @@ struct MessageState: View {
             if let actionLabel, let action {
                 Button(action: action) {
                     Text(actionLabel)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(Typo.scaled(14, .medium))
                         .foregroundStyle(Theme.onPrimary)
                         .padding(.horizontal, 24)
-                        .frame(height: 40)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 40)
                         .background(Theme.primary, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -515,13 +516,13 @@ struct SignInBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Se connecter à YouTube Music")
-                .font(.system(size: 22, weight: .bold))
+                .font(Typo.scaled(22, .bold))
                 .foregroundStyle(.white)
             Spacer().frame(height: 16)
             HStack(spacing: 8) {
                 GoogleG().frame(width: 18, height: 18)
                 Text("Se connecter avec Google")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(Typo.scaled(15, .semibold))
                     .foregroundStyle(.black)
             }
             .padding(.leading, 16)

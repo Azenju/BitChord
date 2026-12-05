@@ -124,7 +124,7 @@ struct DailyMixCard: View {
                     .frame(width: size, height: size)
                     .clipped()
                 Text("Mix \(mix.number)")
-                    .font(.system(size: 15, weight: .heavy))
+                    .font(Typo.scaled(15, .heavy))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -200,7 +200,7 @@ struct TasteProgressSection: View {
                             }
                             .frame(height: 70)
                             Text(index == weeks.count - 1 ? "Cette sem." : "S-\(weeks.count - 1 - index)")
-                                .font(.system(size: 9))
+                                .font(Typo.scaled(9))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -231,7 +231,7 @@ struct TasteProgressSection: View {
         if let current {
             let percent = Int((current * 100).rounded())
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(percent) %").font(.system(size: 28, weight: .bold))
+                Text("\(percent) %").font(Typo.scaled(28, .bold))
                 if let previous {
                     let delta = Int(((current - previous) * 100).rounded())
                     Text(delta == 0 ? "stable" : (delta > 0 ? "+\(delta) pts" : "\(delta) pts"))

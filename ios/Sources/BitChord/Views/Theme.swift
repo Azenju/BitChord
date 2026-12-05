@@ -51,9 +51,27 @@ enum Typo {
     /// Posted on leaving the settings: the pages are drawn again in the font chosen there.
     static let settingsClosed = Notification.Name("appearance.settingsClosed")
 
-    private static func font(_ size: CGFloat, _ weight: Font.Weight) -> Font {
-        Font.system(size: size, weight: legacy ? heavier(weight) : weight)
+    /// At its size for the standard text size, grown or shrunk with the
+    /// iPhone's text size (Dynamic Type) along `style`. Only `custom` takes a
+    /// size *and* scales it; a name no font has falls back to the system font
+    /// (SF Pro), the one wanted. (Not ".AppleSystemUIFont": asked for by
+    /// name, Core Text hands back Times.)
+    private static let systemFallback = "BitChordSystemFallback"
+
+    private static func font(_ size: CGFloat, _ weight: Font.Weight, _ style: Font.TextStyle) -> Font {
+        Font.custom(systemFallback, size: size, relativeTo: style)
+            .weight(legacy ? heavier(weight) : weight)
     }
+
+    /// A size fixed in the design, scaled with the text size all the same
+    /// (in place of `.system(size:weight:)` for words, not for glyphs).
+    static func scaled(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
+        font(size, weight, style)
+    }
+
+    /// The text sizes the app follows: up to the largest before the
+    /// accessibility ones, where the shelves and the player would break.
+    static let textSizes = DynamicTypeSize.xSmall...DynamicTypeSize.xxxLarge
 
     private static func heavier(_ weight: Font.Weight) -> Font.Weight {
         switch weight {
@@ -65,19 +83,19 @@ enum Typo {
         }
     }
 
-    static var displayLarge: Font { font(34, .bold) }
-    static var headlineLarge: Font { font(30, .bold) }
-    static var headlineMedium: Font { font(22, .semibold) }
-    static var titleLarge: Font { font(20, .semibold) }
-    static var titleMedium: Font { font(16, .medium) }
+    static var displayLarge: Font { font(34, .bold, .largeTitle) }
+    static var headlineLarge: Font { font(30, .bold, .title) }
+    static var headlineMedium: Font { font(22, .semibold, .title2) }
+    static var titleLarge: Font { font(20, .semibold, .title3) }
+    static var titleMedium: Font { font(16, .medium, .callout) }
     /// Material's default titleSmall (14, W500), drawn a cut lighter.
-    static var titleSmall: Font { font(14, .regular) }
-    static var bodyLarge: Font { font(16, .regular) }
-    static var bodyMedium: Font { font(14, .regular) }
+    static var titleSmall: Font { font(14, .regular, .subheadline) }
+    static var bodyLarge: Font { font(16, .regular, .callout) }
+    static var bodyMedium: Font { font(14, .regular, .subheadline) }
     /// Material's default labelLarge (14, W500), drawn a cut lighter.
-    static var labelLarge: Font { font(14, .regular) }
-    static var labelMedium: Font { font(12, .medium) }
-    static var labelSmall: Font { font(11, .medium) }
+    static var labelLarge: Font { font(14, .regular, .subheadline) }
+    static var labelMedium: Font { font(12, .medium, .caption) }
+    static var labelSmall: Font { font(11, .medium, .caption2) }
 
     /// A FontWeight as the Android app names it, drawn one cut lighter.
     static func weight(_ w: Int) -> Font.Weight {

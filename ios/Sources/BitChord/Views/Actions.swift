@@ -109,7 +109,7 @@ struct NoticeOverlay: View {
         VStack {
             if let notice = navigator.notice {
                 Text(notice)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(Typo.scaled(15, .semibold))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 11)

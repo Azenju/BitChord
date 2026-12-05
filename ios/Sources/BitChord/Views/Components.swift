@@ -167,6 +167,8 @@ struct PageMenuItems: View {
     /// The tracks, when the page is already open.
     var songs: [Song]? = nil
     var fromCard = false
+    /// The card itself, for "Épingler" (Library pins).
+    var item: ShelfItem? = nil
     @EnvironmentObject private var player: PlayerModel
     @ObservedObject private var account = AccountStore.shared
     @Environment(\.inPlayer) private var inPlayer
@@ -192,6 +194,12 @@ struct PageMenuItems: View {
             if fromCard {
                 Button { Navigator.shared.open(route) } label: {
                     Label(openLabel, systemImage: "arrow.up.forward.app")
+                }
+            }
+            if let item {
+                let pinned = LibraryPins.shared.isPinned(item)
+                Button { LibraryPins.shared.toggle(item) } label: {
+                    Label(pinned ? "Désépingler" : "Épingler dans la bibliothèque", systemImage: pinned ? "pin.slash" : "pin")
                 }
             }
             if let url = shareURL {
@@ -249,12 +257,12 @@ struct SongInfoSheet: View {
                 Section {
                     VStack(spacing: 4) {
                         Text(song.title)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(Typo.scaled(15, .semibold))
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
                         if !song.artist.isEmpty {
                             Text(song.artist)
-                                .font(.system(size: 13))
+                                .font(Typo.scaled(13))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -328,7 +336,7 @@ struct ShelfItemButton<Content: View>: View {
                 content().modifier(ZoomSource(route: BrowseRoute(browseId: browseId, title: item.title)))
             }
                 .buttonStyle(.plain)
-                .contextMenu { PageMenuItems(route: BrowseRoute(browseId: browseId, title: item.title), fromCard: true) }
+                .contextMenu { PageMenuItems(route: BrowseRoute(browseId: browseId, title: item.title), fromCard: true, item: item) }
         } else if let song = item.song {
             Button { player.playRadio(song) } label: { content() }
                 .buttonStyle(.plain)

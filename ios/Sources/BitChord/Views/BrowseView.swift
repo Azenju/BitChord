@@ -115,6 +115,7 @@ struct BrowseView: View {
         .background(background.ignoresSafeArea())
         .environment(\.colorScheme, isCollection ? colorScheme : .dark)
         .overlay { LoadingOverlay(isLoading: isLoading, error: error, isEmpty: page == nil) { Task { await load() } } }
+        .reloadOnReconnect(when: error != nil && page == nil) { await load() }
         .navigationTitle(isCollection ? (page?.title ?? route.title) : "")
         .navigationBarTitleDisplayMode(isCollection ? .large : .inline)
         // Over a photo the back button is the chevron alone, as Apple Music's:
@@ -259,7 +260,7 @@ struct BrowseView: View {
                     if let id = artist?.artistId { Navigator.shared.open(BrowseRoute(browseId: id, title: artist?.artist ?? credit)) }
                 } label: {
                     Text(credit)
-                        .font(.system(size: 19, weight: .regular))
+                        .font(Typo.scaled(19, .regular))
                         .foregroundStyle(palette.accent)
                         .lineLimit(1)
                 }

@@ -75,12 +75,12 @@ struct WhyThisSongSheet: View {
                 Section {
                     VStack(spacing: 4) {
                         Text(song.title)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(Typo.scaled(15, .semibold))
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
                         if !song.artist.isEmpty {
                             Text(song.artist)
-                                .font(.system(size: 13))
+                                .font(Typo.scaled(13))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }

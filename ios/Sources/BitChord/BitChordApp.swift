@@ -11,6 +11,8 @@ struct BitChordApp: App {
     @AppStorage(AppPrefs.font) private var font = "default"
     /// The font the pages were built in: rebuilt once the settings close, not
     /// while they are open, so choosing it doesn't throw them away.
+    /// "Taille du texte d'iOS": on by default.
+    @AppStorage(AppPrefs.systemTextSize) private var systemTextSize = true
     @State private var builtFont = UserDefaults.standard.string(forKey: AppPrefs.font) ?? "default"
 
     private var scheme: ColorScheme? {
@@ -39,6 +41,8 @@ struct BitChordApp: App {
                 .environmentObject(account)
                 .tint(Theme.accent)
                 .preferredColorScheme(scheme)
+                // The iPhone's text size, within what the layout holds; off, the design's own.
+                .dynamicTypeSize(systemTextSize ? Typo.textSizes : DynamicTypeSize.large...DynamicTypeSize.large)
                 .onAppear { PerformanceMode.shared.apply() }
         }
     }
