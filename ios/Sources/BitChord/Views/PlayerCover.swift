@@ -27,6 +27,48 @@ final class PlayerPull: ObservableObject {
         offset = 0
         axis = nil
         closing = false
+        opening = false
+    }
+
+    // MARK: Opening out of the mini player
+
+    /// Set while the player rises out of the mini player.
+    @Published private(set) var opening = false
+    /// How far the mini player was pulled up, and how fast, when let go.
+    private var pendingLift: CGFloat = 0
+    private var pendingSpeed: CGFloat = 0
+
+    /// The mini player was pulled up this far, this fast (points a second,
+    /// upwards): the player starts from there rather than from the bottom.
+    func noteLift(_ lift: CGFloat, speed: CGFloat) {
+        pendingLift = max(lift, 0)
+        pendingSpeed = max(speed, 0)
+    }
+
+    /// Before the cover is put up: it starts down at the mini player, small
+    /// and see-through, so that it seems to grow out of it.
+    func prepareOpen() {
+        axis = nil
+        closing = false
+        opening = true
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { offset = max(height - pendingLift * 3, height * 0.55) }
+    }
+
+    /// As the cover appears: up to the top, keeping the finger's speed.
+    func rise() {
+        guard opening else { reset(); return }
+        let speed = pendingSpeed / max(offset, 1)
+        pendingLift = 0
+        pendingSpeed = 0
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: 200, damping: 25, initialVelocity: speed)) {
+            offset = 0
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            opening = false
+        }
     }
 
     /// How far down the screen the player is, 0 to 1.
@@ -101,10 +143,10 @@ struct PlayerCover: View {
             .scaleEffect(1 - 0.14 * progress, anchor: .top)
             .opacity(1 - max(0, progress - 0.55) / 0.45)
             .offset(y: pull.offset)
-            .allowsHitTesting(!pull.closing)
+            .allowsHitTesting(!pull.closing && !pull.opening)
             .presentationBackground(.clear)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if $0 > 0 { pull.height = $0 } }
-            .onAppear { pull.reset() }
+            .onAppear { pull.rise() }
             .onDisappear { pull.reset() }
     }
 }

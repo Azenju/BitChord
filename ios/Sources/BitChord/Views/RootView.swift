@@ -6,6 +6,8 @@ struct RootView: View {
     @EnvironmentObject private var player: PlayerModel
     @State private var tab: TabID = .home
     @State private var paths: [TabID: NavigationPath] = [:]
+    /// The player's cover, following `player.showNowPlaying` with its own motion.
+    @State private var coverShown = false
     @ObservedObject private var navigator = Navigator.shared
     /// The cards' and pages' zoom (ZoomTransition.swift).
     @Namespace private var zoom
@@ -39,6 +41,11 @@ struct RootView: View {
             )) { SongSheet(target: $0) }
             // A party invite (bitchord://party/CODE or …/invite/CODE).
             .onOpenURL { url in
+                // The widget: straight to the player.
+                if url.scheme == "bitchord" && url.host == "nowplaying" {
+                    if player.current != nil { player.showNowPlaying = true }
+                    return
+                }
                 guard let parsed = JamInviteLink.parse(url.absoluteString) else { return }
                 player.showNowPlaying = false
                 navigator.partyInvite = PartyInvite(code: parsed.code, server: parsed.server)
@@ -51,7 +58,23 @@ struct RootView: View {
             // "Masquer la barre d'état dans le lecteur": while the player is up.
             .statusBarHidden(player.showNowPlaying && hideStatusBarInPlayer)
             // The whole screen, not a card under a strip of the page (PlayerCover).
-            .fullScreenCover(isPresented: $player.showNowPlaying) {
+            // Put up and taken away without the system's slide: it rises out
+            // of the mini player and glides back into it (PlayerPull).
+            .onChange(of: player.showNowPlaying) { _, show in
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                if show {
+                    guard !coverShown else { return }
+                    PlayerPull.shared.prepareOpen()
+                    withTransaction(quiet) { coverShown = true }
+                } else if coverShown && !PlayerPull.shared.closing {
+                    PlayerPull.shared.close { withTransaction(quiet) { coverShown = false } }
+                }
+            }
+            .onChange(of: coverShown) { _, shown in
+                if !shown && player.showNowPlaying { player.showNowPlaying = false }
+            }
+            .fullScreenCover(isPresented: $coverShown) {
                 PlayerCover()
                     .statusBarHidden(hideStatusBarInPlayer)
                     .preferredColorScheme(.dark)

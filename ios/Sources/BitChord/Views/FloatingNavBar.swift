@@ -434,7 +434,7 @@ struct GlassNowPlaying: View {
                         let dy = value.translation.height, dx = value.translation.width
                         if dy < 0 && abs(dx) < -dy * Self.pullBias {
                             // The bar follows the finger a little, easing off.
-                            lift = -min(-dy, 72) * 0.25
+                            lift = -min(-dy, 120) * 0.4
                         } else if abs(dx) > abs(dy) {
                             slide = max(min(dx * 0.6, Self.slideOut), -Self.slideOut)
                         }
@@ -443,7 +443,11 @@ struct GlassNowPlaying: View {
                         let dy = value.translation.height, dx = value.translation.width
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { lift = 0 }
                         if dy < 0 && abs(dx) < -dy * Self.pullBias {
-                            if -dy > 24 || value.predictedEndTranslation.height < -80 { player.showNowPlaying = true }
+                            if -dy > 24 || value.predictedEndTranslation.height < -80 {
+                                // The player rises from where the finger let go, as fast.
+                                PlayerPull.shared.noteLift(-dy, speed: -value.velocity.height)
+                                player.showNowPlaying = true
+                            }
                         } else if abs(dx) > abs(dy) {
                             if dx <= -Self.trackThreshold {
                                 change(forward: true)

@@ -25,12 +25,19 @@ let package = Package(
         .macOS(.v14),
     ],
     products: [
-        // xtool packages the single library product as the app.
+        // xtool packages the library named in xtool.yml as the app.
         .library(name: "BitChord", targets: ["BitChord"]),
+        // The "En cours de lecture" widget, an app extension (xtool.yml).
+        .library(name: "BitChordWidget", targets: ["BitChordWidget"]),
     ],
     targets: [
         .target(
             name: "BitChord",
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: declaresIOS26
+        ),
+        .target(
+            name: "BitChordWidget",
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: declaresIOS26
         ),
