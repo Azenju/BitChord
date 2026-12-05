@@ -172,6 +172,8 @@ struct HomeView: View {
                     if feed.loadingMore { ShelfSkeleton(index: 0) }
                 }
             }
+            // The grey blocks give way to the shelves in a fade, not a cut.
+            .animation(.easeInOut(duration: 0.3), value: feedPhase)
             .padding(.bottom, 8)
         }
         .background(Theme.background)
@@ -207,6 +209,14 @@ struct HomeView: View {
         }
         .browseDestinations()
         .miniPlayerInset()
+    }
+
+    private var feedPhase: Int {
+        switch feed.state {
+        case .loading: 0
+        case .failure: 1
+        case .success: 2
+        }
     }
 
     private func load() async {

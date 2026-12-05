@@ -98,6 +98,8 @@ struct BrowseView: View {
                 .padding(.bottom, 24)
             }
         }
+        // The page fades in over the spinner rather than cutting in.
+        .animation(.easeOut(duration: 0.3), value: page == nil)
         // The artist photo runs up under the bar; a release's sleeve is framed below it.
         .ignoresSafeArea(edges: isArtist || bleedsSleeve ? .top : [])
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
@@ -320,6 +322,15 @@ struct BrowseView: View {
             ZStack(alignment: .top) {
                 ArtistBackdrop(url: appleArt?.heroURL ?? page.thumbnailURL.map(largeArtwork), canvas: canvas, wash: palette.base)
                     .frame(width: width, height: artHeight)
+                    // Pulled down, the photo stretches to fill the gap (Apple Music's
+                    // artist page); scrolled up, it goes a little slower than the page.
+                    .visualEffect { content, proxy in
+                        let y = proxy.frame(in: .scrollView(axis: .vertical)).minY
+                        let height = max(proxy.size.height, 1)
+                        return content
+                            .scaleEffect(y > 0 ? 1 + y / height : 1, anchor: .bottom)
+                            .offset(y: y < 0 ? -y * 0.3 : 0)
+                    }
                 ZStack(alignment: .bottom) {
                     Color.clear.frame(height: max(artHeight + 44 - 64, 0))
                     ArtistTitle(name: page.title, logo: appleArt?.logoURL, aspect: appleArt?.logoAspect ?? 1,

@@ -332,6 +332,9 @@ struct GlassNowPlaying: View {
     @ObservedObject private var pull = PlayerPull.shared
     /// A little bounce of the artwork as the player lands back in here.
     @State private var landing = false
+    /// How far the song (sleeve and lines) has followed a sideways swipe.
+    @State private var slide: CGFloat = 0
+    private static let slideOut: CGFloat = 110
 
     /// A track swipe crosses this; a pull up opens the player.
     private static let trackThreshold: CGFloat = 72
@@ -343,6 +346,8 @@ struct GlassNowPlaying: View {
     var body: some View {
         if let song = player.current {
             HStack(spacing: 0) {
+                // The song follows a sideways swipe, out one side and the next in from the other.
+                HStack(spacing: 0) {
                 Artwork(url: song.thumbnailURL, cornerRadius: 5.7)
                     .frame(width: 30.4, height: 30.4)
                     .scaleEffect(landing ? 1.18 : 1)
@@ -370,6 +375,11 @@ struct GlassNowPlaying: View {
                                color: contentColor.opacity(0.7))
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+                .offset(x: slide)
+                .opacity(1 - Double(min(abs(slide) / Self.slideOut, 1)) * 0.85)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
                 Group {
                     if player.isLoading {
                         ProgressView()
@@ -422,6 +432,8 @@ struct GlassNowPlaying: View {
                         if dy < 0 && abs(dx) < -dy * Self.pullBias {
                             // The bar follows the finger a little, easing off.
                             lift = -min(-dy, 72) * 0.25
+                        } else if abs(dx) > abs(dy) {
+                            slide = max(min(dx * 0.6, Self.slideOut), -Self.slideOut)
                         }
                     }
                     .onEnded { value in
@@ -431,17 +443,40 @@ struct GlassNowPlaying: View {
                             if -dy > 24 || value.predictedEndTranslation.height < -80 { player.showNowPlaying = true }
                         } else if abs(dx) > abs(dy) {
                             if dx <= -Self.trackThreshold {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                player.next()
+                                change(forward: true)
                             } else if dx >= Self.trackThreshold {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                player.previous()
+                                change(forward: false)
+                            } else {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { slide = 0 }
                             }
+                        }
+                        if slide != 0 && abs(dx) <= abs(dy) {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { slide = 0 }
                         }
                     }
             )
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Ouvrir le lecteur") { player.showNowPlaying = true }
+        }
+    }
+}
+
+extension GlassNowPlaying {
+    /// The song slides off the way it was pushed, the next one slides in
+    /// from the other side.
+    fileprivate func change(forward: Bool) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let out: CGFloat = forward ? -Self.slideOut : Self.slideOut
+        withAnimation(.easeIn(duration: 0.12)) { slide = out }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            if forward { player.next() } else { player.previous() }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { slide = -out }
+            // A frame on the far side first, so the spring starts from there.
+            try? await Task.sleep(for: .milliseconds(20))
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { slide = 0 }
         }
     }
 }

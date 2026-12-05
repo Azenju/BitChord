@@ -55,6 +55,7 @@ struct ExploreView: View {
                 .padding(.bottom, Self.spacing)
             }
         }
+        .animation(.easeInOut(duration: 0.3), value: moods.isEmpty)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(Theme.background)
         .navigationTitle("Explorer")

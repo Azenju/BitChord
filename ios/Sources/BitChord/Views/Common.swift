@@ -23,9 +23,9 @@ struct RowMoreGlyph: View {
 /// The three white bars on a dark tile over the playing track (SearchPlayingBars).
 struct SearchPlayingBars: View {
     var running = true
-    private static let minimums: [Double] = [0.38, 0.78, 0.52]
+    static let minimums: [Double] = [0.38, 0.78, 0.52]
 
-    private static func height(_ index: Int, _ minimum: Double, _ ms: Int) -> Double {
+    static func height(_ index: Int, _ minimum: Double, _ ms: Int) -> Double {
         let duration = 520 + index * 130
         let peak = 260 + index * 50
         var t = ms % (2 * duration)
@@ -49,6 +49,29 @@ struct SearchPlayingBars: View {
         }
         .frame(width: 24, height: 24)
         .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// The song playing in a list: three bars in the row's tint, moving while
+/// it plays, standing still while it is paused.
+struct RowPlayingBars: View {
+    let playing: Bool
+    var color: Color = Theme.primary
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.025, paused: !playing)) { context in
+            let ms = Int(context.date.timeIntervalSinceReferenceDate * 1000)
+            Canvas { canvas, size in
+                for (index, minimum) in SearchPlayingBars.minimums.enumerated() {
+                    let level = playing ? SearchPlayingBars.height(index, minimum, ms) : minimum
+                    let h = size.height * CGFloat(level)
+                    let rect = CGRect(x: CGFloat(index) * 5, y: size.height - h, width: 3, height: h)
+                    canvas.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+                }
+            }
+            .frame(width: 13, height: 15)
+        }
+        .accessibilityLabel(playing ? "En cours de lecture" : "En pause")
     }
 }
 
@@ -85,9 +108,7 @@ struct SongRow: View {
             if let number, !showArtwork {
                 ZStack {
                     if isCurrent {
-                        Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Theme.primary)
+                        RowPlayingBars(playing: player.isPlaying)
                     } else {
                         Text("\(number)")
                             .font(Typo.bodyLarge)
@@ -112,9 +133,7 @@ struct SongRow: View {
             }
             Spacer(minLength: 0)
             if isCurrent && showArtwork {
-                Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.primary)
+                RowPlayingBars(playing: player.isPlaying)
                     .padding(.leading, 8)
             }
             if let duration = song.durationText, !duration.isEmpty {

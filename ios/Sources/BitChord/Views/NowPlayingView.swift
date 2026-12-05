@@ -567,6 +567,8 @@ struct NowPlayingView: View {
     private var titleRow: some View {
         HStack(alignment: .center, spacing: 10) {
             if let song = player.current {
+                // A new song's lines fade in over the last one's, in place.
+                ZStack(alignment: .leading) {
                 VStack(alignment: .leading, spacing: 1) {
                     // Only the tracks YouTube hands a browse id for lead anywhere.
                     HStack(spacing: 6) {
@@ -591,6 +593,8 @@ struct NowPlayingView: View {
                                               id: credits.first?.browseId ?? song.artistId))
                 }
                 .id(song.videoId)
+                .transition(.opacity.animation(.easeInOut(duration: 0.3)))
+                }
                 Spacer(minLength: 0)
                 // Guests get no star: there is no account to record it against.
                 if account.isSignedIn {
@@ -1010,16 +1014,27 @@ private struct HeroArtwork: View {
     let url: URL?
     let image: UIImage?
     var fades = true
+    /// The last sleeve, kept through the gap between two songs (the model
+    /// has none until the next is in), so a skip crossfades instead of
+    /// dropping to black.
+    @State private var kept: UIImage?
+
+    private var picture: UIImage? { image ?? kept }
 
     var body: some View {
         ZStack {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill()
+                    .id(ObjectIdentifier(picture))
+                    .transition(.opacity)
             }
             CachedAsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
                 if case .success(let hd) = phase { hd.resizable().scaledToFill() } else { Color.clear }
             }
         }
+        .animation(.easeInOut(duration: 0.45), value: picture.map(ObjectIdentifier.init))
+        .onAppear { if let image { kept = image } }
+        .onChange(of: image) { _, new in if let new { kept = new } }
         .clipped()
         .mask(BottomFadeMask(fraction: fades ? NowPlayingView.heroFade : 0))
     }
@@ -1079,11 +1094,13 @@ private struct PlayerBackdrop: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
                     .opacity(0.8)
+                    .id(ObjectIdentifier(soft))
                     .transition(.opacity)
             } else if theme == "legacy" {
                 MeshGradientBackground(palette: legacyPalette, continuous: true, paused: still)
             } else if let soft {
                 DriftingArt(image: soft, still: still)
+                    .id(ObjectIdentifier(soft))
                     .transition(.opacity)
             }
             LinearGradient(colors: [.black.opacity(0.0), palette.base.opacity(0.35), .black.opacity(0.45)],
@@ -1091,10 +1108,8 @@ private struct PlayerBackdrop: View {
         }
         .ignoresSafeArea()
         .task(id: image.map { ObjectIdentifier($0) }) {
-            guard let image else {
-                soft = nil
-                return
-            }
+            // Between two songs the last one stays, and the next fades in over it.
+            guard let image else { return }
             let blurred = await ImagePipeline.shared.blurredCopy(of: image)
             guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.6)) { soft = blurred }
