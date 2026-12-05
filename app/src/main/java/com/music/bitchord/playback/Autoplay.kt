@@ -8,6 +8,8 @@ import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.sources.TrackMatcher
+import com.music.bitchord.data.taste.TasteProfile
+import com.music.bitchord.data.taste.TasteRequest
 import com.music.bitchord.playback.QueueCoordinator.asQueueEntry
 import kotlinx.coroutines.CancellationException
 
@@ -100,12 +102,19 @@ suspend fun loadAutoplayTracks(
     existing: List<Song>,
     seedSong: Song,
     limit: Int = MAX_QUEUED_AUTOPLAY,
+    /**
+     * "Recommandations personnalisées": the same station, in the listener's
+     * order — see [TasteProfile.rerank]. Null (the option off, or a party)
+     * leaves YouTube Music's own order, as it always was.
+     */
+    taste: TasteRequest? = null,
 ): Result<List<Song>> {
     val seed = youtubeSeedFor(seedSong) ?: return Result.success(emptyList())
     // A music video plays on with music videos, as YouTube Music does — unless
     // they would only be converted again, when the station's songs are the answer.
     val videos = seedSong.isVideo && seed == seedSong.videoId && !MusicOnlyPlayback.isActive()
-    val related = YtMusicRepository.radio(seed, preferVideo = videos).getOrElse { return Result.failure(it) }
+    val radio = YtMusicRepository.radio(seed, preferVideo = videos).getOrElse { return Result.failure(it) }
+    val related = if (taste != null) TasteProfile.shared.rerank(radio, taste) else radio
     val extra = QueueBuilder.extend(existing, related, limit, preferVideos = videos)
     if (extra.isEmpty()) return Result.success(emptyList())
 
@@ -118,3 +127,16 @@ suspend fun loadAutoplayTracks(
         ).asQueueEntry(QueueTier.AUTOPLAY)
     })
 }
+
+/**
+ * A track slipped into a station by "Recommandations personnalisées" — a
+ * favourite, or where the station turns after three skips: queued as one of
+ * AutoPlay's, under the station's name, with an entry id of its own.
+ */
+fun Song.asStationEntry(seedSong: Song): Song = copy(
+    queueEntryId = null,
+    radioName = seedSong.radioName,
+    playbackSource = seedSong.playbackSource,
+    playbackSourceType = seedSong.playbackSourceType,
+    playbackSourceId = seedSong.playbackSourceId,
+).asQueueEntry(QueueTier.AUTOPLAY)

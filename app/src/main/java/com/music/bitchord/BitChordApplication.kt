@@ -196,6 +196,9 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         ListeningStats.init(this)
         // After AppSettings, whose switch decides whether half of it runs.
         ArtistFacts.init(this)
+        // "Recommandations personnalisées": the taste profile, read once here
+        // so the player and the screens share it.
+        com.music.bitchord.data.taste.TasteProfile.init(filesDir)
         // One cache directory can only be opened once per process, and
         // PlaybackService shares this one — so it's opened here, not there.
         AudioCache.init(this)

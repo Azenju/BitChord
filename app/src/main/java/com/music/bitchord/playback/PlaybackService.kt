@@ -13,6 +13,8 @@ import android.net.Uri
 import android.widget.Toast
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
+import android.database.ContentObserver
 import android.os.SystemClock
 import com.music.bitchord.data.TelemetryProvenance
 import kotlinx.coroutines.sync.Mutex
@@ -134,6 +136,9 @@ import com.music.bitchord.data.discord.DiscordRPC
 import com.music.bitchord.data.discord.discordAudioQualityLine
 import com.music.bitchord.data.innertube.PlaybackTracker
 import com.music.bitchord.data.stats.ListeningRecorder
+import com.music.bitchord.data.taste.ListeningRoute
+import com.music.bitchord.data.taste.TasteProfile
+import com.music.bitchord.data.taste.TasteSignal
 import com.music.bitchord.data.innertube.PlayerClient
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.data.model.LikeStatus
@@ -1039,6 +1044,9 @@ class PlaybackService : MediaLibraryService() {
             val song = exoPlayer.currentMediaItem?.toSong()
             val durationMs = exoPlayer.duration.takeIf { it > 0 }
             scrobbleManager?.onPlayerStateChanged(isPlaying, song, durationMs)
+            // "Recommandations personnalisées": the time heard is the time it played.
+            TasteSession.onPlaying(isPlaying, song)
+            durationMs?.let(TasteSession::noteLength)
 
             // The listening record has to be told a pause happened, not merely
             // stop being told about play: its sampler measures the gap between
@@ -1117,6 +1125,13 @@ class PlaybackService : MediaLibraryService() {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 invalidateQueueUndo()
                 lastSeekAt = SystemClock.elapsedRealtime()
+                // Taken back a little to hear a bit again: a little in its favour.
+                if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
+                    newPosition.positionMs > 1_000 &&
+                    newPosition.positionMs < oldPosition.positionMs - 5_000
+                ) {
+                    TasteSession.noteSeekBack()
+                }
                 if (exoPlayer.isPlaying) pushDiscordPresence(exoPlayer)
                 updateLyricSubtitle()
                 // The watch extrapolates its progress ring from the last
@@ -1455,6 +1470,12 @@ class PlaybackService : MediaLibraryService() {
         localBitrateCache.clear()
         measuredBitrateCache.clear()
         QualityUpgrade.forgetLastSession()
+
+        // "Recommandations personnalisées": where the sound goes, the volume
+        // going up, and the profile's first start from the likes and Replay.
+        TasteSession.route = ::tasteRoute
+        observeVolumeForTaste()
+        TasteSession.seedIfNeeded(scope)
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
@@ -3919,13 +3940,23 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     queueSongs
                 }
-                val seedSong = if (seedBack == 0) {
+                // After three skips the station starts again from where the
+                // listener's taste turned (TasteSession), once.
+                val seedSong = TasteSession.moodSeed ?: if (seedBack == 0) {
                     current
                 } else {
                     val at = activePlayer.currentMediaItemIndex - seedBack
                     if (at >= 0) activePlayer.getMediaItemAt(at).toSong() else current
                 }
-                val result = loadAutoplayTracks(existing, seedSong, remaining)
+                val playerQueue = (0 until activePlayer.mediaItemCount).map { activePlayer.getMediaItemAt(it).toSong() }
+                val result = loadAutoplayTracks(
+                    existing,
+                    seedSong,
+                    remaining,
+                    taste = TasteSession.request(seedSong, tail = playerQueue.takeLast(2)),
+                )
+                // The mood's new seed is used once; after it, the usual seeds.
+                TasteSession.moodSeed = null
                 val resolved = result.getOrElse {
                     TrackLog.w(
                         "BitChord",
@@ -3975,6 +4006,15 @@ class PlaybackService : MediaLibraryService() {
                             .filterNot { song -> queuedNow.any { QueueBuilder.isSameRecording(it, song) } }
                             .take(room.coerceAtLeast(0))
                         if (fresh.isNotEmpty()) latestPlayer.addMediaItems(fresh.map { it.toMediaItem() })
+                        // "Recommandations personnalisées": one of the listener's
+                        // favourites, once enough station tracks have gone by.
+                        TasteSession.favouriteForTopUp(
+                            fresh = fresh,
+                            current = current,
+                            excluding = queuedNow + sessionSongHistory,
+                        )?.let { favourite ->
+                            latestPlayer.addMediaItem(favourite.asStationEntry(current).toMediaItem())
+                        }
                     }
                     if (AppSettings.dontRepeatSuggestions.value) sessionSongHistory += resolved
                     return@launch
@@ -4001,6 +4041,79 @@ class PlaybackService : MediaLibraryService() {
                 }
                 remaining = MAX_QUEUED_AUTOPLAY
             }
+        }
+    }
+
+    /**
+     * Three skips in a row (BitChord iOS: changeMood): those artists are set
+     * aside for the session, what AutoPlay had queued goes, and the station
+     * turns to another of the listener's taste groups — or starts again from
+     * the last track heard through. Only where AutoPlay is this phone's own.
+     */
+    private fun changeTasteMood() {
+        val skipped = TasteSession.takeSkips()
+        val exoPlayer = player ?: return
+        val party = ListenTogether.state.value
+        if (party.inParty || !autoplayEnabled(party) || exoPlayer.repeatMode == Player.REPEAT_MODE_ALL) return
+        if (isQueueUndoRestoring(exoPlayer)) return
+        val index = exoPlayer.currentMediaItemIndex
+        if (index < 0 || index + 1 >= exoPlayer.mediaItemCount) return
+        if ((index + 1 until exoPlayer.mediaItemCount).none { exoPlayer.getMediaItemAt(it).fromAutoplay }) return
+        val current = exoPlayer.currentMediaItem?.toSong() ?: return
+        dropAutoplayTracksFromQueue()
+        autoplayLoadJob?.cancel()
+        autoplayLoadJob = null
+        autoplaySeed = null
+        val turn = TasteSession.direction(skipped)
+        if (turn != null) {
+            exoPlayer.addMediaItem(
+                exoPlayer.currentMediaItemIndex + 1,
+                turn.seed.asStationEntry(current).toMediaItem(),
+            )
+        }
+        Toast.makeText(
+            applicationContext,
+            if (turn != null) "On change d'ambiance : ${turn.label}" else "On change d'ambiance",
+            Toast.LENGTH_SHORT,
+        ).show()
+        loadAutoplayForCurrentTrack()
+    }
+
+    /** Where the sound goes now, for the listening moment. */
+    private fun tasteRoute(): ListeningRoute {
+        val ui = getSystemService(android.app.UiModeManager::class.java)
+        if (ui?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_CAR) return ListeningRoute.CAR
+        val manager = audioManager ?: return ListeningRoute.OTHER
+        val active = runCatching { AudioRouting.outputs(manager) }.getOrNull()?.firstOrNull { it.isActive }
+            ?: return ListeningRoute.OTHER
+        return when (active.kind) {
+            AudioRouting.Kind.PHONE -> ListeningRoute.SPEAKER
+            AudioRouting.Kind.WIRED, AudioRouting.Kind.USB -> ListeningRoute.HEADPHONES
+            AudioRouting.Kind.BLUETOOTH -> when (active.form) {
+                AudioRouting.Form.CAR -> ListeningRoute.CAR
+                AudioRouting.Form.SPEAKER -> ListeningRoute.SPEAKER
+                else -> ListeningRoute.HEADPHONES
+            }
+            else -> ListeningRoute.OTHER
+        }
+    }
+
+    private var tasteVolumeObserver: ContentObserver? = null
+
+    /** Turned up while a track plays: a little in its favour (TasteSession.noteLouder). */
+    private fun observeVolumeForTaste() {
+        val manager = audioManager ?: return
+        var last = runCatching { manager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                val volume = runCatching { manager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(last)
+                if (volume > last) TasteSession.noteLouder(player?.isPlaying == true)
+                last = volume
+            }
+        }
+        runCatching {
+            contentResolver.registerContentObserver(android.provider.Settings.System.CONTENT_URI, true, observer)
+            tasteVolumeObserver = observer
         }
     }
 
@@ -4383,6 +4496,16 @@ class PlaybackService : MediaLibraryService() {
         alreadyAudible: Boolean = false,
     ) {
         val exoPlayer = player ?: return
+        // "Recommandations personnalisées": the track that stops is judged as it
+        // stops — heard through, or skipped. Three skips running turn the station.
+        if (TasteSession.conclude(
+                next = mediaItem?.toSong(),
+                previousEnded = previousEnded,
+                repeated = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+            )
+        ) {
+            scope.launch { changeTasteMood() }
+        }
         syncBoundedContextCursor(exoPlayer, mediaItem)
         if (boundedContextWindow != null && !ListenTogether.state.value.inParty) {
             saveBoundedContextSnapshot(exoPlayer)
@@ -7432,6 +7555,7 @@ class PlaybackService : MediaLibraryService() {
                 val player = this@PlaybackService.player
                 if (player != null && player.isPlaying) {
                     lastPositionSeconds = player.currentPosition / 1000
+                    TasteSession.noteLength(player.duration)
                     player.currentMediaItem?.mediaId?.let {
                         PlaybackTracker.onProgress(it, lastPositionSeconds)
                     }
@@ -8656,6 +8780,8 @@ class PlaybackService : MediaLibraryService() {
 
 
     override fun onDestroy() {
+        tasteVolumeObserver?.let { contentResolver.unregisterContentObserver(it) }
+        tasteVolumeObserver = null
         crossfade?.cancelAutoMixVisual()
         invalidateQueueUndo()
         queueUndoRestoreBatch = null
@@ -9212,6 +9338,21 @@ class PlaybackService : MediaLibraryService() {
          */
         private fun locked(): Boolean = ListenTogether.state.value.controlsLocked
 
+        /**
+         * "Recommandations personnalisées" (BitChord iOS: previous()). Back to
+         * the start past a few seconds — a replay, once well into it — or to
+         * the track before, which is wanting that one again rather than
+         * turning this one down.
+         */
+        private fun tasteBeforePrevious() {
+            val position = currentPosition
+            if (position > maxSeekToPreviousPosition || !hasPreviousMediaItem()) {
+                if (position > 10_000) TasteSession.noteReplay()
+            } else {
+                TasteSession.noteBackward()
+            }
+        }
+
         override fun play() {
             // Locked, this plays only here — the party carries on untouched and
             // this device rejoins it wherever it has got to. See
@@ -9329,6 +9470,7 @@ class PlaybackService : MediaLibraryService() {
         override fun seekToPrevious() {
             if (locked()) return
             onAutoMixInterruptingIntent()
+            tasteBeforePrevious()
             if (cast.active) {
                 castPrevious()
                 return
@@ -9355,6 +9497,7 @@ class PlaybackService : MediaLibraryService() {
         override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
             if (locked()) return
             onAutoMixInterruptingIntent()
+            TasteSession.resetMood()
             super.setMediaItems(mediaItems, resetPosition)
         }
 
@@ -9365,6 +9508,7 @@ class PlaybackService : MediaLibraryService() {
         ) {
             if (locked()) return
             onAutoMixInterruptingIntent()
+            TasteSession.resetMood()
             super.setMediaItems(mediaItems, startIndex, startPositionMs)
         }
 
@@ -9485,6 +9629,7 @@ class PlaybackService : MediaLibraryService() {
         override fun seekToPreviousMediaItem() {
             if (locked()) return
             onUserIntent()
+            tasteBeforePrevious()
             crossfade.onSkipRequested()
             if (cast.active) {
                 castPrevious()
@@ -9649,6 +9794,7 @@ class PlaybackService : MediaLibraryService() {
                     ?.takeIf(::canLike)
                     ?.let { item ->
                         val song = item.toSong()
+                        if (!isLiked(item)) TasteProfile.shared.learn(TasteSignal.LIKED, song)
                         if (song.localUri != null) {
                             // On the device and nowhere else: nothing to
                             // reconcile, and the button follows [OfflinePlaylists.liked].

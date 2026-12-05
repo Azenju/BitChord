@@ -522,6 +522,17 @@ object AppSettings {
     /** Home's Top Picks for You shelf. */
     val hideTopPicks = MutableStateFlow(false)
 
+    /**
+     * "Recommandations personnalisées" (BitChord iOS): the radio, AutoPlay and
+     * Home learn from the listening. Off unless turned on; off, the station is
+     * YouTube Music's own, as it always was — see
+     * [com.music.bitchord.data.taste.TasteProfile].
+     */
+    val recsEnabled = MutableStateFlow(false)
+
+    /** Its "Familier ↔ Découverte" slider, 0 to 1. */
+    val recsDiscovery = MutableStateFlow(DEFAULT_RECS_DISCOVERY)
+
     /** Home's Find Your Mood shelf. Explore's moods are a page the listener opened, so they stay. */
     val hideHomeMoods = MutableStateFlow(false)
 
@@ -1127,6 +1138,8 @@ object AppSettings {
         hideRecents.value = prefs.getBoolean(KEY_HIDE_RECENTS, false)
         hideHomeVideos.value = prefs.getBoolean(KEY_HIDE_HOME_VIDEOS, false)
         hideTopPicks.value = prefs.getBoolean(KEY_HIDE_TOP_PICKS, false)
+        recsEnabled.value = prefs.getBoolean(KEY_RECS_ENABLED, false)
+        recsDiscovery.value = prefs.getFloat(KEY_RECS_DISCOVERY, DEFAULT_RECS_DISCOVERY).coerceIn(0f, 1f)
         hideHomeMoods.value = prefs.getBoolean(KEY_HIDE_HOME_MOODS, false)
         squareVideoThumbnails.value = prefs.getBoolean(KEY_SQUARE_VIDEO_THUMBNAILS, false)
         VideoThumbnails.square = squareVideoThumbnails.value
@@ -1627,6 +1640,17 @@ object AppSettings {
     fun setHideTopPicks(value: Boolean) {
         hideTopPicks.value = value
         prefs.edit().putBoolean(KEY_HIDE_TOP_PICKS, value).apply()
+    }
+
+    fun setRecsEnabled(value: Boolean) {
+        recsEnabled.value = value
+        prefs.edit().putBoolean(KEY_RECS_ENABLED, value).apply()
+    }
+
+    fun setRecsDiscovery(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        recsDiscovery.value = clamped
+        prefs.edit().putFloat(KEY_RECS_DISCOVERY, clamped).apply()
     }
 
     fun setHideHomeMoods(value: Boolean) {
@@ -2466,6 +2490,9 @@ object AppSettings {
     private const val KEY_HIDE_RECENTS = "hide_recents"
     private const val KEY_HIDE_HOME_VIDEOS = "hide_home_videos"
     private const val KEY_HIDE_TOP_PICKS = "hide_top_picks"
+    private const val KEY_RECS_ENABLED = "recs_enabled"
+    private const val KEY_RECS_DISCOVERY = "recs_discovery"
+    const val DEFAULT_RECS_DISCOVERY = 0.3f
     private const val KEY_HIDE_HOME_MOODS = "hide_home_moods"
     private const val KEY_SQUARE_VIDEO_THUMBNAILS = "square_video_thumbnails"
     private const val KEY_SMART_VERSION_ALIGNMENT = "smart_version_alignment"

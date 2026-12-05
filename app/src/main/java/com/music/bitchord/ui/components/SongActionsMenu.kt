@@ -1,5 +1,9 @@
 package com.music.bitchord.ui.components
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PersonOff
+import androidx.compose.material.icons.rounded.QuestionMark
+import androidx.compose.material.icons.rounded.ThumbDown
 import com.music.bitchord.ui.icons.BrokenHeart
 import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.ui.components.trackArtSize
@@ -187,8 +191,33 @@ fun SongActionsMenu(
     resolvingLinks: Boolean = false,
     /** Queue rows already belong to the queue, so hide its insertion actions. */
     fromQueue: Boolean = false,
+    /**
+     * "Recommandations personnalisées": "Pas intéressé". Null hides the
+     * option's three rows — the caller passes one only while it is on.
+     */
+    onNotInterested: (() -> Unit)? = null,
+    /** "Ne plus recommander cet artiste". */
+    onBlockArtist: (() -> Unit)? = null,
+    /** The player's queue, for "Pourquoi ce titre ?" to tell a track picked by hand. */
+    tasteQueue: List<Song> = emptyList(),
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
+    var showingWhy by remember(song.videoId) { mutableStateOf(false) }
+    if (showingWhy && onNotInterested != null) {
+        WhyThisSongDialog(
+            song = song,
+            queue = tasteQueue,
+            onNotInterested = {
+                showingWhy = false
+                onNotInterested()
+            },
+            onBlockArtist = {
+                showingWhy = false
+                onBlockArtist?.invoke()
+            },
+            onDismiss = { showingWhy = false },
+        )
+    }
     var pickingSleepTimer by remember { mutableStateOf(false) }
     // A menu has no pages to swap, so Song Info opens as a dialog.
     if (showingSongInfo) SongInfoDialog(song) { showingSongInfo = false }
@@ -311,6 +340,31 @@ fun SongActionsMenu(
                     onClick = it,
                 )
             }
+        }
+
+        // "Recommandations personnalisées" (BitChord iOS): saying no, and why
+        // the algorithm offered this one.
+        if (onNotInterested != null) {
+            if (startsGroup()) IosMenuSeparator()
+            ActionRow(
+                icon = Icons.Rounded.ThumbDown,
+                label = "Pas intéressé",
+                accent = palette.accent,
+                onClick = onNotInterested,
+            )
+            if (onBlockArtist != null && song.artist.isNotBlank()) {
+                ActionRow(
+                    icon = Icons.Rounded.PersonOff,
+                    label = "Ne plus recommander cet artiste",
+                    accent = palette.accent,
+                    onClick = onBlockArtist,
+                )
+            }
+            ActionRow(
+                icon = Icons.Rounded.QuestionMark,
+                label = "Pourquoi ce titre ?",
+                accent = palette.accent,
+            ) { showingWhy = true }
         }
 
         // Where the track goes next, and what is kept of it. The file rows

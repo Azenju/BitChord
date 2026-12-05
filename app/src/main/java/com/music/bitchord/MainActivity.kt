@@ -228,6 +228,12 @@ import com.music.bitchord.playback.undoQueueEdit
 import com.music.bitchord.playback.fromAutoplay
 import com.music.bitchord.playback.hasYouTubeOriginal
 import com.music.bitchord.playback.loadAutoplayTracks
+import com.music.bitchord.playback.TasteSession
+import com.music.bitchord.ui.taste.FavouriteArtistsScreen
+import com.music.bitchord.ui.taste.RecommendationsScreen
+import com.music.bitchord.playback.asStationEntry
+import com.music.bitchord.data.taste.TasteProfile
+import com.music.bitchord.data.taste.TasteSignal
 import com.music.bitchord.playback.playSongs
 import com.music.bitchord.playback.BoundedQueuePlanner
 import com.music.bitchord.playback.playBoundedContext
@@ -941,6 +947,7 @@ private fun BitChordApp(
         override = AppSettings.streamCeilingOverride.collectAsStateWithLifecycle().value,
     )
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
+    val recsEnabled by AppSettings.recsEnabled.collectAsStateWithLifecycle()
     val incomingJamInvite by JamInviteLink.pending.collectAsStateWithLifecycle()
     var activeJamInviteCode by rememberSaveable { mutableStateOf<String?>(null) }
     var activeJamInviteServer by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1033,6 +1040,10 @@ private fun BitChordApp(
         }
     }
     val toggleLikeOf: (Song) -> Unit = { song ->
+        // "Recommandations personnalisées": a like is learned as it is given.
+        if (likeStatusOf(song) != LikeStatus.LIKE && (song.localUri != null || signedIn)) {
+            TasteProfile.shared.learn(TasteSignal.LIKED, song)
+        }
         if (song.localUri != null) OfflinePlaylists.toggleLike(song) else viewModel.toggleLike(song.videoId)
     }
     // Which tracks are being held on YouTube's own upload, so the player's menu
@@ -1682,6 +1693,8 @@ private fun BitChordApp(
     val playRadio: (Song, QueueSource) -> Unit = { song, source ->
         playRequestGeneration++
         activeRadioSeed = null
+        // "Recommandations personnalisées": picked from a search says something.
+        if (source.type == PlaybackSourceType.SEARCH) TasteSession.learn(TasteSignal.SEARCHED, song)
         scope.launch {
             if (refusedByHost()) return@launch
             val c = controller ?: return@launch
@@ -1725,22 +1738,29 @@ private fun BitChordApp(
                     playbackSourceType = PlaybackSourceType.SHARED_LINK,
                     playbackSourceId = song.videoId,
                 )
-                val related = loadAutoplayTracks(
+                val station = loadAutoplayTracks(
                     existing = listOf(seed),
                     seedSong = seed,
                     limit = INITIAL_RADIO_TRACKS,
+                    taste = TasteSession.request(seed, tail = listOf(seed)),
                 ).getOrElse {
                     if (request == playRequestGeneration) {
                         Toast.makeText(context, R.string.couldnt_load_tracks, Toast.LENGTH_SHORT).show()
                     }
                     return@launch
                 }
-                if (related.isEmpty()) {
+                if (station.isEmpty()) {
                     if (request == playRequestGeneration) {
                         Toast.makeText(context, R.string.couldnt_load_tracks, Toast.LENGTH_SHORT).show()
                     }
                     return@launch
                 }
+                // "Recommandations personnalisées": a favourite every few tracks.
+                val related = TasteSession.withFavourites(
+                    batch = station,
+                    current = seed,
+                    excluding = player.queue,
+                ).map { if (it.queueTier == QueueTier.AUTOPLAY) it else it.asStationEntry(seed) }
                 val activeController = controller
                 val activeManualQueue = (0 until activeController.mediaItemCount)
                     .map { activeController.getMediaItemAt(it) }
@@ -2769,12 +2789,16 @@ private fun BitChordApp(
             },
             onRemoveFromQueue = { index ->
                 val queueSong = player.queue.getOrNull(index)
+                queueSong?.let { TasteSession.learn(TasteSignal.REMOVED, it) }
                 val c = controller
                 if (c != null && queueSong != null) scope.launch { c.removeQueueItemWithUndo(index, queueSong) }
             },
             onQueueSwipeToQueue = { index, queueSong -> controller?.moveQueueEntryToUser(index, queueSong) ?: false },
             onQueueBulkAction = performQueueBulkAction,
             onQueueRemoveEntries = { entries ->
+                val ids = entries.map { it.mediaId }.toSet()
+                player.queue.filter { it.videoId in ids }.distinctBy { it.videoId }
+                    .forEach { TasteSession.learn(TasteSignal.REMOVED, it) }
                 controller?.removeQueueEntriesWithUndo(entries)
                 Unit
             },
@@ -3265,6 +3289,13 @@ private fun BitChordApp(
                                 contentPadding = listPadding,
                                 onOpenPresets = { navigator.push(AppRoute.EqualizerPresets) },
                             )
+                        } else if (pageRoute == AppRoute.Recommendations) {
+                            RecommendationsScreen(
+                                contentPadding = listPadding,
+                                onOpenArtists = { navigator.push(AppRoute.FavouriteArtists) },
+                            )
+                        } else if (pageRoute == AppRoute.FavouriteArtists) {
+                            FavouriteArtistsScreen(contentPadding = listPadding)
                         } else if (pageRoute == AppRoute.EqualizerPresets) {
                             EqualizerPresetPage(
                                 onChosen = { navigator.pop() },
@@ -3284,6 +3315,7 @@ private fun BitChordApp(
                                 section = (pageRoute as? AppRoute.SettingsSection)?.category,
                                 onOpenSection = { navigator.push(AppRoute.SettingsSection(it)) },
                                 onOpenChoice = { navigator.push(AppRoute.SettingsChoice(it)) },
+                                onRecommendations = { navigator.push(AppRoute.Recommendations) },
                                 windowWidth = windowWidth,
                                 signedIn = signedIn,
                                 account = account,
@@ -4008,6 +4040,8 @@ private fun BitChordApp(
                         is AppRoute.SettingsSection -> stringResource(route.category.title)
                         is AppRoute.SettingsChoice -> stringResource(route.choice.title)
                         AppRoute.EqualizerPresets -> stringResource(R.string.equalizer_preset)
+                        AppRoute.Recommendations -> "Recommandations"
+                        AppRoute.FavouriteArtists -> "Artistes que vous aimez"
                         AppRoute.Replay -> stringResource(R.string.replay)
                         null -> when {
                             detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
@@ -4678,6 +4712,27 @@ private fun BitChordApp(
                 fromQueue = fromQueue,
                 signedIn = signedIn,
                 likeStatus = likeStatusOf(song),
+                // "Recommandations personnalisées": only while the option is on.
+                onNotInterested = if (recsEnabled) {
+                    {
+                        songActions = null
+                        TasteProfile.shared.learn(TasteSignal.NOT_INTERESTED, song)
+                        if (player.song?.videoId == song.videoId) controller?.seekToNextMediaItem()
+                        Toast.makeText(context, "Ce titre ne vous sera plus proposé", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    null
+                },
+                onBlockArtist = if (recsEnabled) {
+                    {
+                        songActions = null
+                        TasteProfile.shared.block(song)
+                        Toast.makeText(context, "« ${song.artist} » ne sera plus recommandé", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    null
+                },
+                tasteQueue = player.queue,
                 onPlayNext = { playNext(song); songActions = null },
                 onAddToQueue = { addToQueue(song); songActions = null },
                 onStartRadio = { startRadio(song); songActions = null },
@@ -4712,6 +4767,10 @@ private fun BitChordApp(
                 onToggleLike = { toggleLikeOf(song) },
                 onToggleDislike = {
                     val previousStatus = viewModel.toggleDislike(song.videoId)
+                    // "Je n'aime pas": not to be offered again.
+                    if (previousStatus != null && previousStatus != LikeStatus.DISLIKE) {
+                        TasteProfile.shared.learn(TasteSignal.NOT_INTERESTED, song)
+                    }
                     if (
                         previousStatus != null &&
                         shouldSkipAfterDislike(

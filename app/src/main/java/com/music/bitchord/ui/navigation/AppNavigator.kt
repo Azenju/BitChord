@@ -55,6 +55,12 @@ sealed interface AppRoute {
 
     /** The Equalizer's list of preset curves. */
     data object EqualizerPresets : AppRoute
+
+    /** Settings → Content preferences → "Recommandations personnalisées". */
+    data object Recommendations : AppRoute
+
+    /** "Recommandations personnalisées" → "Artistes que vous aimez". */
+    data object FavouriteArtists : AppRoute
 }
 
 /**

@@ -1,5 +1,8 @@
 package com.music.bitchord.ui
 
+import com.music.bitchord.data.taste.TasteProfile
+import com.music.bitchord.data.taste.TasteSignal
+import com.music.bitchord.playback.TasteSession
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -1038,6 +1041,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit = { _, _, _ -> },
     ) {
         if (!requireSignIn() || playlists.isEmpty()) return
+        TasteProfile.shared.learn(TasteSignal.PLAYLISTED, song)
         viewModelScope.launch {
             val outcomes = playlists.map { addOne(it, song) }
             onResult(
@@ -1057,6 +1061,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (songs.isEmpty()) return onResult(0, 0, 0)
         // Answered either way: the queue's picker waits on this to close.
         if (!requireSignIn() || playlists.isEmpty()) return onResult(0, 0, songs.size)
+        // A track or two filed by hand says something; a whole album copied over does not.
+        songs.distinctBy { it.videoId }.takeIf { it.size <= 3 }
+            ?.forEach { TasteProfile.shared.learn(TasteSignal.PLAYLISTED, it) }
         viewModelScope.launch {
             var addedCount = 0
             var alreadyThereCount = 0
@@ -1582,6 +1589,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // "Recommandations personnalisées": the account's liked songs are where
+        // the favourites, the daily mixes and a change of direction come from.
+        viewModelScope.launch {
+            _library.collect { state ->
+                (state as? UiState.Success)?.data?.likedSongs
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { TasteSession.likedSongs = it }
+            }
+        }
         startSearchPipeline()
         startSuggestPipeline()
         startTypeaheadMediaPipeline()
@@ -1879,7 +1895,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         .onSuccess { feed ->
                             if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
                             homeContinuation = feed.continuation
-                            publishHomeShelves(feed.shelves)
+                            // YouTube's lead shelf stays first; the rest in the listener's order.
+                            publishHomeShelves(TasteProfile.shared.orderShelves(feed.shelves, keepFirst = true))
                         }
                         .onFailure { failure ->
                             if (isCurrentHomeLoad(identity, generation) && _home.value !is UiState.Success) {
@@ -1908,7 +1925,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 launch {
                     try {
                         YtMusicRepository.homeSupplement(browseId).onSuccess { shelves ->
-                            if (isCurrentHomeLoad(identity, generation)) publishHomeShelves(shelves)
+                            if (isCurrentHomeLoad(identity, generation)) {
+                                publishHomeShelves(TasteProfile.shared.orderShelves(shelves, keepFirst = false))
+                            }
                         }
                     } finally {
                         homeShelfRequestSettled(identity, generation)
@@ -2045,7 +2064,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (identity != listenerKey()) return@onSuccess
             homeContinuation = feed.continuation
             homeSeenTitles.clear()
-            val shelves = feed.shelves.withoutRepeatsOf(emptyList())
+            val shelves = TasteProfile.shared.orderShelves(feed.shelves, keepFirst = true)
+                .withoutRepeatsOf(emptyList())
                 .filter { homeSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
             if (shelves.isNotEmpty()) _home.value = UiState.Success(shelves)
         }
@@ -2068,7 +2088,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             YtMusicRepository.moreHome(token).onSuccess { feed ->
                 if (identity == listenerKey()) {
                     val existing = (_home.value as? UiState.Success)?.data ?: emptyList()
-                    val added = feed.shelves.withoutRepeatsOf(existing)
+                    // Each new page in the listener's order, below what is already up.
+                    val added = TasteProfile.shared.orderShelves(feed.shelves, keepFirst = false)
+                        .withoutRepeatsOf(existing)
                         .filter { homeSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
                     // A page with nothing new signals the feed has looped back on
                     // itself rather than run dry with a token still attached —

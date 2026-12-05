@@ -228,6 +228,8 @@ fun SettingsScreen(
     onOpenSection: (SettingsCategory) -> Unit = {},
     /** Opens a choice with more options than its row can show, as a page. */
     onOpenChoice: (SettingsChoiceKind) -> Unit = {},
+    /** Opens "Recommandations personnalisées" — see [com.music.bitchord.ui.taste.RecommendationsScreen]. */
+    onRecommendations: () -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -305,6 +307,7 @@ fun SettingsScreen(
     val hideRecents by AppSettings.hideRecents.collectAsStateWithLifecycle()
     val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
     val hideTopPicks by AppSettings.hideTopPicks.collectAsStateWithLifecycle()
+    val recsEnabled by AppSettings.recsEnabled.collectAsStateWithLifecycle()
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
     val smartVersionAlignment by AppSettings.smartVersionAlignment.collectAsStateWithLifecycle()
     val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
@@ -1026,6 +1029,20 @@ fun SettingsScreen(
         }
 
         if (shows(SettingsCategory.CONTENT_PREFERENCES)) SearchableSettingsGroup(search, header = stringResource(R.string.content_preferences)) {
+            val recommendationsTitle = "Recommandations personnalisées"
+            row(
+                recommendationsTitle, "recommandations", "algorithme", "algo", "découverte", "familier",
+                "profil", "radio", "pas intéressé", "bloquer", "artiste", "pourquoi", "mix du jour",
+                "recommendations", "personalized", "discovery",
+            ) {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = recommendationsTitle,
+                    subtitle = "La radio apprend de vos écoutes",
+                    value = if (recsEnabled) "Activées" else "Désactivées",
+                    onClick = onRecommendations,
+                )
+            }
             val preferMusicOnlyTitle = stringResource(R.string.prefer_music_only)
             row(preferMusicOnlyTitle, "video", "audio", "music video", "convert", "song") {
                 SettingsRow(
