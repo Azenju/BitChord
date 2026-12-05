@@ -70,7 +70,8 @@ object LyricsTranslation {
     // Version 3 invalidates answers cached before the Latin-script retry existed;
     // otherwise a song that once came back untranslated would never take the
     // repaired path after the app is updated.
-    private const val CACHE_VERSION = 3
+    // Version 4: whole verses are translated in one piece (VerseSplit).
+    private const val CACHE_VERSION = 4
     private const val CACHE_DIRECTORY = "lyrics_translation_v3"
     private const val MAX_CACHE_BYTES = 2L * 1024L * 1024L
     private const val MAX_BATCH_CHARS = 3_500
@@ -125,6 +126,12 @@ object LyricsTranslation {
         val background: Boolean,
         val text: String,
         val sectionHeader: Boolean,
+        /**
+         * A whole verse sent as one text: its lines, in order, and their
+         * lengths, to cut the answer back over them. Empty for a single line.
+         */
+        val verseLines: List<Int> = emptyList(),
+        val verseLengths: List<Int> = emptyList(),
     )
 
     private data class Batch(
@@ -151,7 +158,7 @@ object LyricsTranslation {
         val target = targetLanguageTag.trim()
         if (target.isBlank() || lines.isEmpty()) return Result.Unavailable
 
-        val slots = flatten(lines)
+        val slots = flattenVerses(lines)
         if (slots.isEmpty()) return Result.Unavailable
         val cacheKey = cacheKey(trackId, target, slots)
         val cached = memory.get(cacheKey) ?: readCache(cacheKey)?.also {
@@ -162,7 +169,7 @@ object LyricsTranslation {
                 Result.SameLanguage(cached.sourceLanguage)
             } else {
                 Result.Translated(
-                    lines = rebuild(lines, slots, cached.texts),
+                    lines = rebuildVerses(lines, slots, cached.texts),
                     sourceLanguage = cached.sourceLanguage,
                     fromCache = true,
                 )
@@ -223,7 +230,7 @@ object LyricsTranslation {
             Result.SameLanguage(source)
         } else {
             Result.Translated(
-                lines = rebuild(lines, slots, translated),
+                lines = rebuildVerses(lines, slots, translated),
                 sourceLanguage = source,
                 fromCache = false,
             )
@@ -310,6 +317,82 @@ object LyricsTranslation {
                 add(TextSlot(index, background = true, background.text, sectionHeader = false))
             }
         }
+    }
+
+    /**
+     * The lines to translate, a verse at a time (see [VerseSplit]): a verse's
+     * lead lines go as one text, so its sentences are translated whole; a
+     * section header and each backing vocal still go on their own.
+     */
+    private fun flattenVerses(lines: List<LyricLine>): List<TextSlot> {
+        val headers = lines.map { it.text.isNotBlank() && Genius.isSectionHeader(it.text) }
+        val verses = VerseSplit.verses(lines.map { it.text }, lines.map { it.timeMs }, headers)
+        val inVerse = BooleanArray(lines.size)
+        val lead = verses.mapNotNull { verse ->
+            verse.forEach { inVerse[it] = true }
+            val first = verse.first()
+            if (verse.size == 1) {
+                val header = headers[first]
+                val text = lines[first].text
+                TextSlot(
+                    lineIndex = first,
+                    background = false,
+                    text = if (header) text.removePrefix("[").removeSuffix("]").trim() else text,
+                    sectionHeader = header,
+                )
+            } else {
+                val texts = verse.map { lines[it].text.trim() }
+                TextSlot(
+                    lineIndex = first,
+                    background = false,
+                    text = texts.joinToString(" "),
+                    sectionHeader = false,
+                    verseLines = verse,
+                    verseLengths = texts.map { it.length },
+                )
+            }
+        }
+        val backing = lines.mapIndexedNotNull { index, line ->
+            line.background?.takeIf { it.text.isNotBlank() }?.let {
+                TextSlot(index, background = true, it.text, sectionHeader = false)
+            }
+        }
+        // Lead lines the verses left out, should there be any, go alone.
+        val loose = lines.mapIndexedNotNull { index, line ->
+            if (inVerse[index] || line.text.isBlank()) null
+            else TextSlot(index, background = false, line.text, sectionHeader = false)
+        }
+        return (lead + loose + backing).sortedWith(compareBy({ it.lineIndex }, { it.background }))
+    }
+
+    /** [rebuild], once each verse's answer is cut back over its lines. */
+    private fun rebuildVerses(
+        original: List<LyricLine>,
+        slots: List<TextSlot>,
+        translated: List<String>,
+    ): List<LyricLine> {
+        val lineSlots = mutableListOf<TextSlot>()
+        val lineTexts = mutableListOf<String>()
+        slots.zip(translated).forEach { (slot, text) ->
+            if (slot.verseLines.isEmpty()) {
+                lineSlots += slot
+                lineTexts += text
+                return@forEach
+            }
+            val pieces = VerseSplit.split(text, slot.verseLengths)
+            if (pieces == null) {
+                // Fewer words than lines: the whole verse on its first line,
+                // the others left as they were.
+                lineSlots += slot.copy(verseLines = emptyList(), verseLengths = emptyList())
+                lineTexts += text
+            } else {
+                slot.verseLines.zip(pieces).forEach { (index, piece) ->
+                    lineSlots += TextSlot(index, background = false, original[index].text, sectionHeader = false)
+                    lineTexts += piece
+                }
+            }
+        }
+        return rebuild(original, lineSlots, lineTexts)
     }
 
     private fun batches(slots: List<TextSlot>): List<Batch> {
